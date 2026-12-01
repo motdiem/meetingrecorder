@@ -43,6 +43,10 @@ struct SimDevice {
     jitter: u64,
     /// How many frames its clock loses when it starts.
     late: u64,
+    /// How many frames its clock has jumped forward.
+    ahead: u64,
+    /// How many of the next clock readings fail.
+    failing_readings: usize,
     /// Why opening it fails, if it does.
     refuses: Option<Failure>,
     /// How long opening it takes.
@@ -87,6 +91,8 @@ impl World {
             ppm: 0.0,
             jitter: 0,
             late: 0,
+            ahead: 0,
+            failing_readings: 0,
             refuses: None,
             open_takes: Duration::ZERO,
             generation: 0,
@@ -348,7 +354,14 @@ impl Stream for SimStream {
 
     fn clock(&mut self) -> Result<ClockReading, Failure> {
         self.alive()?;
-        if self.world.borrow_mut().device(&self.device.0).hides_clock {
+        let failing = {
+            let mut world = self.world.borrow_mut();
+            let device = world.device(&self.device.0);
+            let failing = device.failing_readings > 0;
+            device.failing_readings = device.failing_readings.saturating_sub(1);
+            failing || device.hides_clock
+        };
+        if failing {
             return Err(Failure {
                 code: 0x8000_4001_u32.cast_signed(),
                 message: "no clock".into(),
@@ -357,7 +370,8 @@ impl Stream for SimStream {
         let mut reading = self.reading();
         self.clock_readings += 1;
         let late = self.world.borrow_mut().device(&self.device.0).late;
-        reading.position = reading.position.saturating_sub(late);
+        let ahead = self.world.borrow_mut().device(&self.device.0).ahead;
+        reading.position = reading.position.saturating_sub(late) + ahead;
         if self.clock_readings.is_multiple_of(2) {
             reading.position += self.world.borrow_mut().device(&self.device.0).jitter;
         }
@@ -743,7 +757,7 @@ fn a_clock_that_never_moves_gives_no_drift() {
 
     let outcome = record(sim, &options(20));
 
-    outcome.assert_says("  clock against the PC's: -1000000.0 ppm in all, never steady; 10000.0 ms lost at most in one\n");
+    outcome.assert_says("  clock against the PC's: -1000000.0 ppm in all, never steady; 10000.0 ms lost, 0.0 ms gained at most in one\n");
     outcome.assert_says("  packet times against the PC's: too few to tell\n");
 }
 
@@ -1300,10 +1314,12 @@ fn a_short_stop_of_the_clock_shows_as_a_step() {
 
     let heading = "microphone, recording 1, device 1";
     let start = "  clock against the PC's";
-    let step = number_before(&outcome.report, heading, start, " ms lost at most");
+    let step = number_before(&outcome.report, heading, start, " ms lost");
     assert!((step - 40.0).abs() < 0.1, "{step} ms");
+    let steady = number_before(&outcome.report, heading, start, " of 5 intervals");
+    assert!((steady - 5.0).abs() < 0.1, "{steady} steady intervals");
     let heading = "default output, recording 1, device 2";
-    let step = number_before(&outcome.report, heading, start, " ms lost at most");
+    let step = number_before(&outcome.report, heading, start, " ms lost");
     assert!(step.abs() < 0.1, "{step} ms");
 }
 
@@ -1332,8 +1348,9 @@ fn a_second_whose_apps_are_known_only_in_part_is_not_known() {
 
     let outcome = record(sim, &options(5));
 
-    outcome.assert_says("  not known whether an app was playing: 1 s, with 1.0 s of sound; ");
-    outcome.assert_says("  another app playing: 4 s, with 4.0 s of sound; ");
+    // Sound can arrive late, so the second after it is not known either.
+    outcome.assert_says("  not known whether an app was playing: 2 s, with 2.0 s of sound; ");
+    outcome.assert_says("  another app playing: 3 s, with 3.0 s of sound; ");
 }
 
 #[test]
@@ -1424,4 +1441,180 @@ fn a_late_start_after_a_change_does_not_change_the_drift() {
         let steady = number_before(&outcome.report, heading, start, " of 4 intervals");
         assert!((steady - 4.0).abs() < 0.1, "{start}: {steady}");
     }
+}
+
+#[test]
+fn a_clock_is_steady_up_to_half_a_percent() {
+    for (ppm, steady) in [
+        (4900.0, true),
+        (-4900.0, true),
+        (5100.0, false),
+        (-5100.0, false),
+    ] {
+        let mut sim = Sim::new();
+        sim.set("mic", |d| d.ppm = ppm);
+
+        let outcome = record(sim, &options(60));
+
+        let mut lines = outcome.report.lines();
+        lines.find(|line| *line == "microphone, recording 1, device 1");
+        let line = lines
+            .find(|line| line.starts_with("  clock against the PC's"))
+            .unwrap();
+        assert_eq!(line.contains("(5 of 5 intervals)"), steady, "{ppm}: {line}");
+        assert_eq!(line.contains("never steady"), !steady, "{ppm}: {line}");
+    }
+}
+
+#[test]
+fn a_jump_of_the_clock_shows_as_the_most_it_gained() {
+    let mut sim = Sim::new();
+    // 20 ms, and later 40 ms more.
+    sim.at(25.0, |world| world.device("mic").ahead = 960);
+    sim.at(45.0, |world| world.device("mic").ahead = 2880);
+
+    let outcome = record(sim, &options(60));
+
+    let heading = "microphone, recording 1, device 1";
+    let start = "  clock against the PC's";
+    let gained = number_before(&outcome.report, heading, start, " ms gained at most");
+    assert!((gained - 40.0).abs() < 0.1, "{gained} ms");
+    let lost = number_before(&outcome.report, heading, start, " ms lost");
+    assert!(lost.abs() < 0.1, "{lost} ms");
+}
+
+#[test]
+fn the_most_a_clock_lost_is_not_the_sum() {
+    let mut sim = Sim::new();
+    for stop in [25.0, 45.0] {
+        sim.at(stop, |world| world.device("mic").sound = Sound::Nothing);
+        sim.at(stop + 0.04, |world| {
+            world.device("mic").sound = Sound::Steady(0.1);
+        });
+    }
+
+    let outcome = record(sim, &options(60));
+
+    let heading = "microphone, recording 1, device 1";
+    let start = "  clock against the PC's";
+    let lost = number_before(&outcome.report, heading, start, " ms lost");
+    assert!((lost - 40.0).abs() < 0.1, "{lost} ms");
+}
+
+#[test]
+fn a_pause_does_not_add_short_clock_intervals() {
+    let mut sim = Sim::new();
+    sim.add(
+        "slow",
+        "Slow headset",
+        Direction::Output,
+        Sound::Steady(0.3),
+    );
+    sim.set("slow", |d| d.open_takes = Duration::from_secs(25));
+    sim.at(12.0, |world| {
+        world.set_default(Direction::Output, Role::Default, "slow");
+    });
+
+    let outcome = record(sim, &following(60));
+
+    // Read at 10, 37.02, 47.02 and 57.02 s.
+    let lines = outcome.report.lines();
+    let clocks = lines.filter(|line| line.contains(" microphone, recording 1: clock "));
+    let times: Vec<&str> = clocks.map(|line| &line[..12]).collect();
+    assert_eq!(
+        times,
+        [
+            "+0:00:00.000",
+            "+0:00:10.000",
+            "+0:00:37.020",
+            "+0:00:47.020",
+            "+0:00:57.020"
+        ]
+    );
+}
+
+#[test]
+fn one_failed_clock_reading_is_passed_over() {
+    let mut sim = Sim::new();
+    sim.set("mic", |d| d.ppm = 100.0);
+    sim.at(25.0, |world| world.device("mic").failing_readings = 1);
+
+    let outcome = record(sim, &options(60));
+
+    let heading = "microphone, recording 1, device 1";
+    let start = "  clock against the PC's";
+    let ppm = number_before(&outcome.report, heading, start, " ppm while steady");
+    assert!((ppm - 100.0).abs() < 2.0, "{ppm} ppm");
+    let steady = number_before(&outcome.report, heading, start, " of 4 intervals");
+    assert!((steady - 4.0).abs() < 0.1, "{steady} steady intervals");
+}
+
+#[test]
+fn sound_during_a_pause_of_the_tool_does_not_count_as_nothing_playing() {
+    let mut sim = Sim::new();
+    sim.add("slow", "Slow headset", Direction::Output, Sound::Nothing);
+    sim.set("slow", |d| {
+        d.open_takes = Duration::from_millis(600);
+        d.apps = 0;
+    });
+    sim.set("speakers", |d| d.apps = 0);
+    sim.at(2.0, |world| {
+        world.set_default(Direction::Output, Role::Communications, "slow");
+    });
+    sim.at(2.66, |world| {
+        world.device("speakers").sound = Sound::Nothing
+    });
+
+    let outcome = record(sim, &following(6));
+
+    let report = &outcome.report;
+    let section = &report[report
+        .find("default output, recording 1, device 2")
+        .unwrap()..];
+    let quiet = section
+        .lines()
+        .find(|line| line.starts_with("  no other app playing"))
+        .unwrap();
+    // The seconds from 2 to 4 hold the pause and what may arrive late because of it.
+    assert_eq!(
+        quiet,
+        "  no other app playing: 4 s, with 2.0 s of sound; 2 s with sound, 0 s with only zeros, 2 s with no data"
+    );
+    let unknown = section
+        .lines()
+        .find(|line| line.starts_with("  not known whether an app was playing"))
+        .unwrap();
+    assert!(unknown.contains(" 2 s, with 0.6 s of sound"), "{unknown}");
+}
+
+#[test]
+fn a_failed_count_as_an_app_stops_does_not_make_late_sound_count_as_nothing_playing() {
+    let mut sim = Sim::new();
+    sim.at(1.96, |world| {
+        world.device("speakers").hides_apps = false;
+        world.device("speakers").apps = 0;
+    });
+    sim.at(1.86, |world| world.device("speakers").hides_apps = true);
+    sim.at(2.06, |world| {
+        world.device("speakers").sound = Sound::Nothing
+    });
+
+    let outcome = record(sim, &options(5));
+
+    outcome.assert_says(
+        "  no other app playing: 2 s, with 0.0 s of sound; 0 s with sound, 0 s with only zeros, 2 s with no data\n",
+    );
+    outcome.assert_says("  not known whether an app was playing: 2 s, with 1.0 s of sound; ");
+}
+
+#[test]
+fn a_count_that_fails_as_a_second_ends_leaves_the_next_two_not_known() {
+    let mut sim = Sim::new();
+    sim.at(1.92, |world| world.device("speakers").hides_apps = true);
+    sim.at(2.04, |world| world.device("speakers").hides_apps = false);
+
+    let outcome = record(sim, &options(6));
+
+    outcome.assert_says("  not known whether an app was playing: 3 s, with 3.0 s of sound; ");
+    outcome.assert_says("  another app playing: 3 s, with 3.0 s of sound; ");
 }
