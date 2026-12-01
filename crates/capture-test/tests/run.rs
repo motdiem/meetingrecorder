@@ -1370,3 +1370,58 @@ fn a_stop_of_over_50_ms_is_left_out_of_the_steady_drift() {
     let intervals = number_before(&outcome.report, heading, start, " of 5 intervals");
     assert!((intervals - 4.0).abs() < 0.1, "{intervals}");
 }
+
+#[test]
+fn a_late_start_does_not_change_the_drift_when_opening_takes_time() {
+    let mut sim = Sim::new();
+    for id in ["mic", "speakers"] {
+        sim.set(id, |d| {
+            d.ppm = 100.0;
+            // 40 ms.
+            d.late = 1920;
+            // As on a PC, time passes between opening the first device and reading its clock.
+            d.open_takes = Duration::from_millis(1);
+        });
+    }
+
+    let outcome = record(sim, &options(60));
+
+    for heading in [
+        "microphone, recording 1, device 1",
+        "default output, recording 1, device 2",
+    ] {
+        for unit in [" ppm in all", " ppm while steady"] {
+            let start = "  clock against the PC's";
+            let ppm = number_before(&outcome.report, heading, start, unit);
+            assert!((ppm - 100.0).abs() < 2.0, "{heading}: {ppm}{unit}");
+        }
+    }
+}
+
+#[test]
+fn a_late_start_after_a_change_does_not_change_the_drift() {
+    let mut sim = Sim::new();
+    sim.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
+    sim.set("headset", |d| {
+        d.ppm = 100.0;
+        d.late = 1920;
+        d.open_takes = Duration::from_millis(1);
+    });
+    sim.at(2.0, |world| {
+        world.set_default(Direction::Output, Role::Default, "headset");
+    });
+
+    let outcome = record(sim, &following(60));
+
+    let heading = "default output, recording 2, device 3";
+    let start = "  clock against the PC's";
+    for unit in [" ppm in all", " ppm while steady"] {
+        let ppm = number_before(&outcome.report, heading, start, unit);
+        assert!((ppm - 100.0).abs() < 2.0, "{ppm}{unit}");
+    }
+    // Read at 12, 22, 32, 42 and 52 s. What was read at 2 s does not count.
+    for start in [start, "  packet times against the PC's"] {
+        let steady = number_before(&outcome.report, heading, start, " of 4 intervals");
+        assert!((steady - 4.0).abs() < 0.1, "{start}: {steady}");
+    }
+}

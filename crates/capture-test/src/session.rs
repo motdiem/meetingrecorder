@@ -503,12 +503,13 @@ impl<A: Audio> Session<'_, A> {
             if now < open.next_clock {
                 continue;
             }
+            // A stream can take a moment to start, so its first readings do not count.
+            let counts = open.next_clock > open.opened;
             open.next_clock += CLOCK_EVERY;
             open.flush(&mut self.report, source.name, now)?;
             let clock = match open.stream.clock() {
                 Ok(reading) => {
-                    // A clock can take a moment to start, so the first reading does not count.
-                    if now > open.opened {
+                    if counts {
                         open.clock_drift.add(reading);
                     }
                     reading_text(Some(&reading))
@@ -524,7 +525,9 @@ impl<A: Audio> Session<'_, A> {
                 }
             };
             let packet = open.last_packet;
-            if let Some(reading) = packet {
+            if let Some(reading) = packet
+                && counts
+            {
                 open.packet_drift.add(reading);
             }
             self.report.event(
