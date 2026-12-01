@@ -33,6 +33,10 @@ struct SimDevice {
     device: Device,
     sound: Sound,
     apps: usize,
+    hides_apps: bool,
+    hides_clock: bool,
+    /// Its packets are marked silent, after a gap, without a valid time.
+    flags: [bool; 3],
     /// How much faster than the PC's clock this device runs, in parts per million.
     ppm: f64,
     /// Why opening it fails, if it does.
@@ -142,6 +146,9 @@ impl Sim {
             },
             sound,
             apps: 1,
+            hides_apps: false,
+            hides_clock: false,
+            flags: [false; 3],
             ppm: 0.0,
             refuses: None,
             open_takes: Duration::ZERO,
@@ -259,11 +266,11 @@ impl Stream for SimStream {
 
     fn read(&mut self) -> Result<Option<Packet>, Failure> {
         self.alive()?;
-        let (now, sound, ppm) = {
+        let (now, sound, ppm, flags) = {
             let mut world = self.world.borrow_mut();
             let now = world.now;
             let device = world.device(&self.device.0);
-            (now, device.sound, device.ppm)
+            (now, device.sound, device.ppm, device.flags)
         };
         let elapsed = now - self.read_until;
         if elapsed.is_zero() {
@@ -281,20 +288,34 @@ impl Stream for SimStream {
         let frames = self.position as u64 - from;
         Ok(Some(Packet {
             samples: vec![value; usize::try_from(frames).unwrap()],
-            silent: false,
-            discontinuity: false,
-            reading: Some(reading),
+            silent: flags[0],
+            discontinuity: flags[1],
+            reading: (!flags[2]).then_some(reading),
         }))
     }
 
     fn clock(&mut self) -> Result<ClockReading, Failure> {
         self.alive()?;
+        if self.world.borrow_mut().device(&self.device.0).hides_clock {
+            return Err(Failure {
+                code: 0x8000_4001_u32.cast_signed(),
+                message: "no clock".into(),
+            });
+        }
         Ok(self.reading())
     }
 
     fn apps_playing(&mut self) -> Result<usize, Failure> {
         self.alive()?;
-        Ok(self.world.borrow_mut().device(&self.device.0).apps)
+        let mut world = self.world.borrow_mut();
+        let device = world.device(&self.device.0);
+        if device.hides_apps {
+            return Err(Failure {
+                code: 0x8000_4001_u32.cast_signed(),
+                message: "no sessions".into(),
+            });
+        }
+        Ok(device.apps)
     }
 }
 
@@ -496,4 +517,155 @@ fn an_existing_folder_is_left_alone() {
     assert!(result.is_err());
     assert_eq!(outcome.report, "older");
     assert_eq!(outcome.recordings(), [] as [&str; 0]);
+}
+
+#[test]
+fn the_report_says_that_no_data_arrives_while_nothing_plays() {
+    let mut sim = Sim::new();
+    sim.at(10, |world| {
+        world.device("speakers").sound = Sound::Nothing;
+        world.device("speakers").apps = 0;
+    });
+    sim.at(15, |world| {
+        world.device("speakers").sound = Sound::Steady(0.2);
+        world.device("speakers").apps = 2;
+    });
+
+    let outcome = record(sim, &options(20));
+
+    outcome.assert_says(
+        "default output, recording 1, device 2\n\
+         \x20 lasted 0:00:20.000, with 15.0 s of sound in 750 packets\n\
+         \x20 marked silent: 0 packets; after a gap: 0; without a valid time: 0\n\
+         \x20 no other app playing: 4 s, with 0.0 s of sound; 0 s with sound, 0 s with only zeros, 4 s with no data\n\
+         \x20 another app playing: 14 s, with 14.0 s of sound; 14 s with sound, 0 s with only zeros, 0 s with no data\n\
+         \x20 an app starting or stopping: 2 s, with 1.0 s of sound; 2 s with sound, 0 s with only zeros, 0 s with no data\n",
+    );
+    outcome.assert_says("+0:00:11.000 default output: no data for 1 s; other apps playing: 0\n");
+    outcome.assert_says("+0:00:15.000 default output: data again\n");
+}
+
+#[test]
+fn the_report_tells_zeros_from_no_data_while_nothing_plays() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| {
+        d.sound = Sound::Zeros;
+        d.apps = 0;
+    });
+    sim.set("mic", |d| d.sound = Sound::Zeros);
+
+    let outcome = record(sim, &options(5));
+
+    outcome.assert_says(
+        "  no other app playing: 5 s, with 5.0 s of sound; 0 s with sound, 5 s with only zeros, 0 s with no data\n",
+    );
+    outcome.assert_says(
+        "microphone, recording 1, device 1\n\
+         \x20 lasted 0:00:05.000, with 5.0 s of sound in 250 packets\n\
+         \x20 marked silent: 0 packets; after a gap: 0; without a valid time: 0\n\
+         \x20 in all: 5 s, with 5.0 s of sound; 0 s with sound, 5 s with only zeros, 0 s with no data\n",
+    );
+    outcome.assert_does_not_say("no data for 1 s;");
+}
+
+#[test]
+fn the_report_counts_what_windows_flags() {
+    let mut sim = Sim::new();
+    sim.set("mic", |d| d.flags = [true, true, true]);
+    let outcome = record(sim, &options(5));
+    outcome
+        .assert_says("  marked silent: 250 packets; after a gap: 250; without a valid time: 250\n");
+}
+
+#[test]
+fn the_report_says_when_the_apps_playing_cannot_be_counted() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| d.hides_apps = true);
+
+    let outcome = record(sim, &options(5));
+
+    let complaint = "default output: cannot count the apps playing: no sessions (0x80004001)\n";
+    assert_eq!(outcome.report.matches(complaint).count(), 1);
+    outcome.assert_says("  not known whether an app was playing: 5 s, with 5.0 s of sound; ");
+}
+
+/// The number just before `unit` on the report's line that starts with `start`, after `heading`.
+fn number_before(report: &str, heading: &str, start: &str, unit: &str) -> f64 {
+    let section = &report[report.find(heading).unwrap()..];
+    let line = section
+        .lines()
+        .find(|line| line.starts_with(start))
+        .unwrap_or_else(|| panic!("no {start:?} in:\n{section}"));
+    let before = &line[..line.find(unit).unwrap()];
+    before.rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn drift_can_be_calculated_from_the_report() {
+    let mut sim = Sim::new();
+    sim.set("mic", |d| d.ppm = 120.0);
+    sim.set("speakers", |d| d.ppm = -60.0);
+
+    let outcome = record(sim, &options(60));
+
+    // 10 s after it opened, a clock 120 ppm fast has counted 480057.6 frames.
+    outcome.assert_says(
+        "+0:00:10.000 microphone, recording 1: clock position=480057 frequency=48000 pc-time=864100000000; frames received=480057; last packet position=479097 frequency=48000 pc-time=864099800000\n",
+    );
+    for (heading, ppm) in [
+        ("microphone, recording 1, device 1", 120.0),
+        ("default output, recording 1, device 2", -60.0),
+    ] {
+        for start in ["  clock against the PC's", "  packet times against the PC's"] {
+            for unit in [" ppm in all", " ppm while steady"] {
+                let reported = number_before(&outcome.report, heading, start, unit);
+                assert!((reported - ppm).abs() < 2.0, "{start}{unit}: {reported}");
+            }
+            let ms = number_before(&outcome.report, heading, start, " ms in 2 hours");
+            assert!((ms - ppm * 7.2).abs() < 10.0, "{start}: {ms}");
+        }
+    }
+}
+
+#[test]
+fn a_clock_that_stands_still_does_not_hide_the_drift() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| d.ppm = 200.0);
+    sim.at(25, |world| world.device("speakers").sound = Sound::Nothing);
+    sim.at(35, |world| {
+        world.device("speakers").sound = Sound::Steady(0.2);
+    });
+
+    let outcome = record(sim, &options(60));
+
+    let heading = "default output, recording 1, device 2";
+    let start = "  clock against the PC's";
+    let in_all = number_before(&outcome.report, heading, start, " ppm in all");
+    let steady = number_before(&outcome.report, heading, start, " ppm while steady");
+    assert!(in_all < -100_000.0, "{in_all}");
+    assert!((steady - 200.0).abs() < 2.0, "{steady}");
+    outcome.assert_says("(4 of 6 intervals)");
+}
+
+#[test]
+fn a_clock_that_never_moves_gives_no_drift() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| d.sound = Sound::Nothing);
+
+    let outcome = record(sim, &options(20));
+
+    outcome.assert_says("  clock against the PC's: -1000000.0 ppm in all, never steady\n");
+    outcome.assert_says("  packet times against the PC's: too few to tell\n");
+}
+
+#[test]
+fn the_report_says_when_a_clock_cannot_be_read() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| d.hides_clock = true);
+
+    let outcome = record(sim, &options(20));
+
+    let complaint = "default output: cannot read the clock: no clock (0x80004001)\n";
+    assert_eq!(outcome.report.matches(complaint).count(), 1);
+    outcome.assert_says("  clock against the PC's: too few to tell\n");
 }

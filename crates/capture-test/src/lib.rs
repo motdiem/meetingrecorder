@@ -3,9 +3,11 @@
 
 mod audio;
 mod devices;
+mod drift;
 mod options;
 mod report;
 mod session;
+mod tally;
 mod wav;
 
 pub use audio::{Audio, Stream};

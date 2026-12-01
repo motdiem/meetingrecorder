@@ -33,7 +33,7 @@ impl Report {
     }
 }
 
-fn clock_time(time: Duration) -> String {
+pub fn clock_time(time: Duration) -> String {
     let seconds = time.as_secs();
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
     let millis = time.subsec_millis();
