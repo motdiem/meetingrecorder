@@ -9,7 +9,7 @@
 | x64 | `windows-2025` | Windows Server 2025 |
 | ARM64 | `windows-11-arm` | Windows 11 |
 
-Each run checks formatting and lints, builds the release exe, reports its size in the run summary, keeps it as an artifact, runs the tests, and runs the exe. It also fails if the exe needs a Microsoft C or C++ runtime DLL, because the exe must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exe there would not show it.
+Each run checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
 
 Any rustc or clippy warning fails the run, and so do Cargo's lints and unused manifest keys. The clippy lints are set in `Cargo.toml`.
 
@@ -22,3 +22,7 @@ The Rust version is `RUST_TOOLCHAIN` in the workflow. Actions are pinned to a co
 ## The encoder on the runners
 
 Windows Server does not always include Media Foundation, so it was an open question whether the x64 runner could encode. It can: on 2026-12-01 the encode test passed on both `windows-2025` and `windows-11-arm`, so the encoder tests run on both architectures.
+
+## Audio devices on the runners
+
+Neither runner has any: on 2026-12-01 `capture-test` found no device on `windows-2025` or `windows-11-arm`. CI therefore does not open a stream, and capture is checked by hand (see the [capture test](capture-test.md)).

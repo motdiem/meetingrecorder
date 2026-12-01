@@ -25,7 +25,7 @@ jobs:
           - { arch: arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
     env:
-      EXE: target/${{ matrix.target }}/release/encode-tone.exe
+      RELEASE: target/${{ matrix.target }}/release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,28 +63,43 @@ jobs:
       - name: Build
         run: cargo build --locked --release --target ${{ matrix.target }}
 
-      - name: Report exe size
+      - name: Report exe sizes
         run: |
-          $bytes = (Get-Item $env:EXE).Length
-          "encode-tone.exe, ${{ matrix.arch }}: $bytes bytes ({0:N0} KiB)" -f ($bytes / 1KB) |
-            Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          foreach ($exe in Get-Item "$env:RELEASE/*.exe") {
+            "$($exe.Name), ${{ matrix.arch }}: $($exe.Length) bytes ({0:N0} KiB)" -f ($exe.Length / 1KB) |
+              Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          }
 
-      - name: Check that the exe carries its own C runtime
+      - name: Check that each exe carries its own C runtime
         run: |
-          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($env:EXE))
-          if ($text -match '(?i)(vcruntime|msvcp|msvcr|concrt|vccorlib|ucrtbase)\w*\.dll|api-ms-win-crt-') { throw "The exe needs $($Matches[0])" }
+          foreach ($exe in Get-Item "$env:RELEASE/*.exe") {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+            if ($text -match '(?i)(vcruntime|msvcp|msvcr|concrt|vccorlib|ucrtbase)\w*\.dll|api-ms-win-crt-') { throw "$($exe.Name) needs $($Matches[0])" }
+          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: encode-tone-${{ matrix.arch }}
-          path: ${{ env.EXE }}
+          path: ${{ env.RELEASE }}/encode-tone.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-test-${{ matrix.arch }}
+          path: ${{ env.RELEASE }}/capture-test.exe
           if-no-files-found: error
 
       - name: Test
         run: cargo test --locked --target ${{ matrix.target }}
 
-      - name: Run the release exe
+      - name: Run encode-tone
         run: |
-          & $env:EXE "$env:RUNNER_TEMP/tone.m4a"
+          & "$env:RELEASE/encode-tone.exe" "$env:RUNNER_TEMP/tone.m4a"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item "$env:RUNNER_TEMP/tone.m4a"
+
+      - name: Run capture-test
+        run: |
+          & "$env:RELEASE/capture-test.exe" 5s --follow --out "$env:RUNNER_TEMP/capture-test"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet '^Summary$' "$env:RUNNER_TEMP/capture-test/report.txt")) { throw 'The report has no summary' }

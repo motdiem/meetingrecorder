@@ -18,7 +18,7 @@ Update the docs in the same commit or PR as the change they describe. This cover
 
 ## Testing
 
-Tests run only on Windows, so on a Mac `cargo test` passes without running any. Type-check with `cargo clippy --target x86_64-pc-windows-msvc --all-targets` and run the tests through CI.
+The engine's tests run only on Windows, so on a Mac `cargo test` runs `capture-test`'s alone. Type-check with `cargo clippy --target x86_64-pc-windows-msvc --all-targets` and run the tests through CI.
 
 ## Workflow
 
