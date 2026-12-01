@@ -149,3 +149,42 @@ jobs:
             if ($LASTEXITCODE -eq 0 -or $said -notmatch 'Usage: capture-test') { throw "'$line' was not refused: $said" }
           }
           exit 0
+
+  # Apart from the job that builds and keeps the exes, because it installs a third-party driver.
+  capture:
+    name: x64, with an audio device
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: capture-test-x64
+          path: ${{ runner.temp }}/exe
+
+      - name: Install a virtual audio device
+        run: .github/scripts/install-audio-device.ps1
+
+      - name: Run capture-test
+        run: |
+          foreach ($options in @('--follow'), @('--by-id', '--raw')) {
+            $out = "$env:RUNNER_TEMP/capture-test$options"
+            & "$env:RUNNER_TEMP/exe/capture-test.exe" 5s @options --out $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $report = Get-Content "$out/report.txt"
+            if ($report -notcontains 'Summary') { throw 'The report has no summary' }
+            $opened = @($report | Select-String '^\+\S+ (.+): opened device \d+ as recording (\d+):')
+            if (@($opened | ForEach-Object { $_.Matches[0].Groups[1].Value }) -notcontains 'default output') { throw 'The output was not opened' }
+            foreach ($line in $opened) {
+              $file = "$($line.Matches[0].Groups[1].Value -replace ' ', '-')-$($line.Matches[0].Groups[2].Value).wav"
+              # A recording that received nothing is only a header of 44 bytes.
+              if ((Get-Item "$out/$file").Length -le 44) { throw "$file is empty" }
+            }
+            if ($report -match '^\+\S+ .+: (lost|cannot)\b') { throw 'A stream failed' }
+          }
