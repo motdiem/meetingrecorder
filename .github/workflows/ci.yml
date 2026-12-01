@@ -115,6 +115,8 @@ jobs:
       MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
       # A mutant often leaves something unused. Denied, that would count as not building.
       CARGO_BUILD_WARNINGS: allow
+      # Building takes most of the time.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,11 +139,16 @@ jobs:
       - name: Test the mutants of the changed lines
         run: |
           git diff origin/main...HEAD > "$RUNNER_TEMP/branch.diff"
-          cargo mutants --package capture-test --in-diff "$RUNNER_TEMP/branch.diff" --cargo-arg=--locked --jobs 2
+          status=0
+          cargo mutants --package capture-test --in-diff "$RUNNER_TEMP/branch.diff" --cargo-arg=--locked --jobs 2 || status=$?
+          # 3: the tests of a mutant did not end, which is noticing it. Others may have survived.
+          if [ $status -eq 3 ] && [ ! -s mutants.out/missed.txt ]; then status=0; fi
+          exit $status
 
       - name: List the survivors
         if: failure()
         run: |
-          # Neither file exists if the run failed before the first mutant.
-          cat mutants.out/missed.txt mutants.out/timeout.txt 2>/dev/null |
-            sed 's/^/    /; 1i Mutants that no test noticed, or that did not end:\n' >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -s mutants.out/missed.txt ]; then
+            printf 'Mutants that no test noticed:\n\n'
+            sed 's/^/    /' mutants.out/missed.txt
+          fi >> "$GITHUB_STEP_SUMMARY"

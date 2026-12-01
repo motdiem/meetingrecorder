@@ -1385,18 +1385,18 @@ fn the_apps_playing_are_counted_ten_times_a_second() {
 #[test]
 fn times_are_in_hours_minutes_and_seconds() {
     let mut sim = Sim::new();
-    let hours = Duration::from_millis(7_384_560);
-    sim.set("speakers", |d| d.open_takes = hours);
+    sim.set("speakers", |d| d.sound = Sound::Nothing);
+    sim.at(1.0, |world| world.now += Duration::from_millis(7_383_560));
 
     let outcome = record(
         sim,
         &Options {
             microphone: false,
-            ..options(1)
+            ..options(5)
         },
     );
 
-    outcome.assert_says("+2:03:04.560 default output: opened device 2 as recording 1: ");
+    outcome.assert_says("+2:03:04.560 this tool did not read for 7383580 ms, ");
 }
 
 #[test]

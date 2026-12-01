@@ -39,4 +39,4 @@ Everything happens on one thread, so opening a slow device delays reading the ot
 
 The engine's tests call its public interface only, and run only on Windows. The encode test uses the real Windows encoder, then reads the file back with [Symphonia](https://github.com/pdeljanov/Symphonia), a decoder unrelated to Windows, so the test does not depend on Windows reading its own files correctly. Symphonia is a test dependency and is not in the exe.
 
-`capture-test`'s tests call `run` with simulated devices and time, and check the report and the recordings. They run on any system. Nothing tests `capture::wasapi` itself: CI only checks that `capture-test` starts and finishes on its runners, and the rest needs a person at a PC with audio devices.
+`capture-test`'s tests call `run` with simulated devices and time, and check the report and the recordings; others read command lines. They run on any system, and [mutation tests](maintenance.md#mutation-tests) check them. Nothing tests `capture::wasapi` itself: CI only checks that `capture-test` starts and finishes on its runners, and the rest needs a person at a PC with audio devices.
