@@ -52,6 +52,7 @@ pub struct Tally {
     /// What was seen so far in it.
     second_apps: Apps,
     last_apps: Apps,
+    changed_this_second: bool,
     is_dry: bool,
 }
 
@@ -73,6 +74,7 @@ impl Tally {
             second_has_sound: false,
             second_apps: apps,
             last_apps: apps,
+            changed_this_second: false,
             is_dry: false,
         }
     }
@@ -104,7 +106,9 @@ impl Tally {
 
     /// Notes how many other apps are playing now.
     pub fn apps(&mut self, apps: &Result<usize, Failure>) {
-        self.last_apps = apps.into();
+        let before = std::mem::replace(&mut self.last_apps, apps.into());
+        self.changed_this_second |=
+            before != self.last_apps && ![before, self.last_apps].contains(&Apps::Unknown);
         self.second_apps = match (self.second_apps, self.last_apps) {
             (all, now) if all == now => all,
             (Apps::Unknown, _) | (_, Apps::Unknown) => Apps::Unknown,
@@ -133,7 +137,14 @@ impl Tally {
         self.second_ends = now + SECOND;
         self.second_frames = 0;
         self.second_has_sound = false;
-        self.second_apps = self.last_apps;
+        // Sound can arrive a little after its app has stopped, so the next second is mixed too.
+        let changed = self.changed_this_second;
+        self.second_apps = if changed {
+            Apps::Changing
+        } else {
+            self.last_apps
+        };
+        self.changed_this_second = false;
         let was_dry = std::mem::replace(&mut self.is_dry, !has_data);
         self.is_dry && !was_dry
     }

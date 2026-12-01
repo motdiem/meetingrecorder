@@ -37,8 +37,8 @@ Each event is printed with the time since the start, to compare with what you di
 
 Windows can lower the volume of other apps when an app opens a stream on a communications device. Only the person at this PC hears that, so listen for it yourself, with the same music or voice before, during and after each run:
 
-1. Write down what is chosen in **Sound settings** > **More sound settings** > **Communications**. With "Do nothing", Windows lowers no volume and the runs show nothing.
-2. Play music with no call, and run the test. Listen for a drop in volume when it starts, and look at the volume mixer.
+1. Write down what is chosen in **Sound settings** > **More sound settings** > **Communications**. With "Do nothing", Windows lowers no volume, so choose one that reduces it for step 2, and choose the old one again afterward.
+2. Play music with no call, and run the test. Listen for a drop in volume when it starts, and look at the volume mixer. With a Bluetooth headset, run it again with `--no-microphone` and with a wired or built-in microphone: opening the headset's own microphone usually switches it to its call mode, which changes how the music sounds without Windows lowering any volume.
 3. Do the same in a call. A call app may already have lowered the volume of others, which can hide the recorder's effect, so this does not replace step 2. Ask the other participants what they hear too: that shows whether the microphone sounds different to them.
 4. Write down which run each observation belongs to. The report has the settings, but cannot tell whether a volume changed.
 
@@ -75,7 +75,7 @@ Every 10 seconds, each recording has a line with:
 **Summary** has for each recording:
 
 - How much sound arrived, and how many packets Windows marked as silent, as following a break, or as having no valid time.
-- For an output, the seconds with and without another app playing, and what arrived in each: sound, only zeros, or no data. This shows what Windows delivers while nothing plays. An app counts as playing while one of its processes has a running stream, even a silent one, so close the call apps for that test. The tool looks every 100 ms, so it can miss a shorter sound. For a microphone, the seconds are not split.
-- The device's clock and its packet times against the PC's clock, in parts per million, from the first 10-second reading to the last, and over the intervals between them where both clocks agree within 0.5%. A recording of under 10 seconds has too few. The second figure leaves out times when the device's clock stood still. Its effect over two hours is in milliseconds. To get the drift between two devices, subtract one figure from the other.
+- For an output, the seconds with and without another app playing, and what arrived in each: sound, only zeros, or no data. This shows what Windows delivers while nothing plays. An app counts as playing while one of its processes has a running stream, even a silent one, so close the call apps for that test. The tool looks every 100 ms, so it can miss a shorter sound. A second in which an app starts or stops is counted apart, and so is the next one, because sound can arrive a little late. For a microphone, the seconds are not split.
+- The device's clock and its packet times against the PC's clock, in parts per million, from the reading at 10 seconds to the last, and over the 10-second intervals between readings where both clocks agree within 0.5%. A recording of under 20 seconds has too few. The second figure leaves out intervals in which the device's clock stood still for over 50 ms. A shorter stop is not left out, because a clock's readings can jitter. The most that the device's clock lost in one interval shows whether either happened: if it is more than a few milliseconds, look at the lines every 10 seconds before using the figures. Its effect over two hours is in milliseconds. To get the drift between two devices, subtract one figure from the other.
 
 The line `this tool did not read for … ms` means that breaks around it may come from the tool, not from Windows.

@@ -507,7 +507,10 @@ impl<A: Audio> Session<'_, A> {
             open.flush(&mut self.report, source.name, now)?;
             let clock = match open.stream.clock() {
                 Ok(reading) => {
-                    open.clock_drift.add(reading);
+                    // A clock can take a moment to start, so the first reading does not count.
+                    if now > open.opened {
+                        open.clock_drift.add(reading);
+                    }
                     reading_text(Some(&reading))
                 }
                 Err(failure) => {
