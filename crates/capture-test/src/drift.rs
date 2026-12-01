@@ -2,7 +2,7 @@ use engine::capture::ClockReading;
 
 /// An interval is steady if both clocks agree within this share of it: 50 ms in 10 s. Much less
 /// would leave out some intervals of a clock whose readings jitter, and bias the rest. A shorter
-/// stop therefore counts as steady, and shows only in the most that was lost.
+/// step therefore counts as steady, and shows only in the most that was lost or gained.
 const STEADY: f64 = 0.005;
 
 /// Compares a device's clock with the PC's.
@@ -15,8 +15,9 @@ pub struct Drift {
     /// Seconds by each clock, over the steady intervals.
     steady_device: f64,
     steady_pc: f64,
-    /// The most seconds that the device's clock lost against the PC's in one interval.
+    /// The most seconds that the device's clock lost and gained against the PC's in one interval.
     most_lost: f64,
+    most_gained: f64,
 }
 
 impl Drift {
@@ -27,6 +28,7 @@ impl Drift {
             if pc > 0.0 {
                 self.intervals += 1;
                 self.most_lost = self.most_lost.max(pc - device);
+                self.most_gained = self.most_gained.max(device - pc);
                 if (device / pc - 1.0).abs() < STEADY {
                     self.steady_intervals += 1;
                     self.steady_device += device;
@@ -46,15 +48,17 @@ impl Drift {
             return "too few to tell".into();
         }
         let in_all = ppm(device, pc);
-        let lost = self.most_lost * 1000.0;
+        let steps = format!(
+            "{:.1} ms lost, {:.1} ms gained at most in one",
+            self.most_lost * 1000.0,
+            self.most_gained * 1000.0
+        );
         if self.steady_intervals == 0 {
-            return format!(
-                "{in_all:.1} ppm in all, never steady; {lost:.1} ms lost at most in one"
-            );
+            return format!("{in_all:.1} ppm in all, never steady; {steps}");
         }
         let steady = ppm(self.steady_device, self.steady_pc);
         format!(
-            "{in_all:.1} ppm in all, {steady:.1} ppm while steady ({} of {} intervals), or {:.0} ms in 2 hours; {lost:.1} ms lost at most in one",
+            "{in_all:.1} ppm in all, {steady:.1} ppm while steady ({} of {} intervals), or {:.0} ms in 2 hours; {steps}",
             self.steady_intervals,
             self.intervals,
             steady * 7.2
