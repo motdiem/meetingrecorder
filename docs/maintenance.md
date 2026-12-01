@@ -38,7 +38,7 @@ A run that passes does not show that the tests are complete. The tool:
 - looks only at changed lines of the code. A branch that changes only tests, or weakens the test of code it leaves alone, passes unchecked.
 - leaves out code for Windows (`pc.rs` and `main.rs`), and the engine.
 
-The tool's version and its archive's SHA-256 are in the workflow. With all of `capture-test` changed, 266 mutants, the job takes about 4 minutes.
+The tool's version and its archive's SHA-256 are in the workflow. With all of `capture-test` changed, 271 mutants, the job takes about 4 minutes.
 
 ## The encoder on the runners
 
