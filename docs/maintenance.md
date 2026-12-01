@@ -9,7 +9,7 @@
 | x64 | `windows-2025` | Windows Server 2025 |
 | ARM64 | `windows-11-arm` | Windows 11 |
 
-Each run checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
+Each run checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It runs `capture-test` with each option, and checks that the report states the settings that the option should give, and that wrong command lines are refused. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
 
 Any rustc or clippy warning fails the run, and so do Cargo's lints and unused manifest keys. The clippy lints are set in `Cargo.toml`.
 
@@ -25,7 +25,7 @@ Windows Server does not always include Media Foundation, so it was an open quest
 
 ## Audio devices on the runners
 
-Neither runner has any: on 2026-12-01 `capture-test` found no device on `windows-2025` or `windows-11-arm`. On both, the job that builds the exes only checks that `capture-test` starts and finishes without one.
+Neither runner has any: on 2026-12-01 `capture-test` found no device on `windows-2025` or `windows-11-arm`. On both, the job that builds the exes runs `capture-test` without one.
 
 A second job, `x64, with an audio device`, runs on `windows-2025` after the builds. It downloads the `capture-test.exe` they kept, installs [VB-CABLE](https://vb-audio.com/Cable/), a virtual device with an input and outputs, and records for five seconds twice, with different options. It fails unless each report says that the default output was opened and has a summary, each stream that was opened recorded something, and no stream failed on the way.
 
