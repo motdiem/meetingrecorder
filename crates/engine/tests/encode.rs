@@ -7,10 +7,11 @@ use std::{
     f64::consts::TAU,
     fs,
     fs::File,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
-use engine::{Encoder, SAMPLE_RATE};
+use engine::Encoder;
 use symphonia::core::{
     codecs::audio::{AudioDecoderOptions, well_known::CODEC_ID_AAC},
     formats::{FormatOptions, TrackType, probe::Hint},
@@ -24,6 +25,8 @@ struct Decoded {
     channels: usize,
     is_aac_lc: bool,
     coded_bytes: usize,
+    /// The length that the file declares, which players show.
+    declared_seconds: f64,
 }
 
 fn decode(path: &Path) -> Decoded {
@@ -36,6 +39,10 @@ fn decode(path: &Path) -> Decoded {
             MetadataOptions::default(),
         )
         .unwrap();
+    let info = format.media_info();
+    let time = info.time_base.unwrap();
+    let declared_seconds = info.duration.unwrap().get() as f64 * f64::from(time.numer.get())
+        / f64::from(time.denom.get());
     let track = format.default_track(TrackType::Audio).unwrap();
     let track_id = track.id;
     let params = track.codec_params.as_ref().unwrap().audio().unwrap();
@@ -54,6 +61,7 @@ fn decode(path: &Path) -> Decoded {
         channels: 0,
         is_aac_lc,
         coded_bytes: 0,
+        declared_seconds,
     };
     let mut frame: Vec<f32> = Vec::new();
     while let Some(packet) = format.next_packet().unwrap() {
@@ -70,39 +78,74 @@ fn decode(path: &Path) -> Decoded {
     decoded
 }
 
+/// Five seconds of a rising tone, so that no two parts are alike. It fades in and out
+/// over 10 ms, because AAC cannot reproduce an abrupt edge exactly.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a sine within the i16 range"
 )]
-fn tone(hertz: f64, seconds: u32) -> Vec<i16> {
-    (0..seconds * SAMPLE_RATE)
+fn rising_tone() -> Vec<i16> {
+    (0..240_000_u32)
         .map(|n| {
-            let phase = TAU * hertz * f64::from(n) / f64::from(SAMPLE_RATE);
-            (phase.sin() * 16_384.0) as i16
+            let seconds = f64::from(n) / 48_000.0;
+            let hertz_so_far = 300.0 * seconds + 100.0 * seconds * seconds;
+            let fade = f64::from(n.min(239_999 - n)) / 480.0;
+            ((TAU * hertz_so_far).sin() * fade.min(1.0) * 16_384.0) as i16
         })
         .collect()
 }
 
-/// Amplitude of the `hertz` component of `samples`, from 0 to 1.
-fn amplitude_at(hertz: f64, samples: &[f32]) -> f64 {
-    let (mut re, mut im) = (0.0, 0.0);
-    for (n, &sample) in samples.iter().enumerate() {
-        let phase = TAU * hertz * n as f64 / f64::from(SAMPLE_RATE);
-        re += f64::from(sample) * phase.cos();
-        im += f64::from(sample) * phase.sin();
+fn encode(path: &Path, chunks: &mut dyn Iterator<Item = &[i16]>) {
+    let mut encoder = Encoder::create(path).unwrap();
+    for chunk in chunks {
+        encoder.write(chunk).unwrap();
     }
-    2.0 * re.hypot(im) / samples.len() as f64
+    encoder.finish().unwrap();
 }
 
-/// The length that the file declares, which players show. Symphonia does not read it.
-fn declared_seconds(path: &Path) -> f64 {
-    let bytes = fs::read(path).unwrap();
-    let name = bytes.windows(4).position(|name| name == b"mvhd").unwrap();
-    // After the name come a version, flags and, in version 0, two 32-bit dates.
-    assert_eq!(bytes[name + 4], 0, "mvhd version");
-    let number =
-        |at: usize| u32::from_be_bytes(bytes[name + at..name + at + 4].try_into().unwrap());
-    f64::from(number(20)) / f64::from(number(16))
+/// Checks that the file at `path` holds `tone` from its first sample to its last, then
+/// removes the file.
+fn assert_holds(path: &Path, tone: &[i16]) {
+    let decoded = decode(path);
+    fs::remove_file(path).unwrap();
+
+    assert!(decoded.is_aac_lc, "codec is not AAC-LC");
+    assert_eq!(decoded.channels, 1);
+    assert_eq!(decoded.rate, 48_000);
+
+    // The encoder may pad each end a little.
+    let seconds = decoded.samples.len() as f64 / 48_000.0;
+    assert!((5.0..5.1).contains(&seconds), "decoded {seconds} s");
+    let declared = decoded.declared_seconds;
+    assert!((4.95..5.1).contains(&declared), "declares {declared} s");
+
+    let bits_per_second = decoded.coded_bytes as f64 * 8.0 / seconds;
+    assert!(
+        (90_000.0..102_000.0).contains(&bits_per_second),
+        "{bits_per_second} bit/s"
+    );
+
+    // The encoder delays the tone by a fixed amount, found by trying each in the middle.
+    let wanted: Vec<f32> = tone.iter().map(|&s| f32::from(s) / 32_768.0).collect();
+    let error_at = |delay: usize, range: Range<usize>| {
+        let pairs = range
+            .clone()
+            .map(|n| wanted[n] - decoded.samples[n + delay]);
+        (pairs.map(|e| e * e).sum::<f32>() / range.len() as f32).sqrt()
+    };
+    let spare = decoded.samples.len() - wanted.len();
+    let delay = (0..=spare)
+        .min_by(|&a, &b| error_at(a, 100_000..104_800).total_cmp(&error_at(b, 100_000..104_800)))
+        .unwrap();
+
+    // Every 10 ms must match, down to the first and last. The tone itself has an RMS of 0.35.
+    for start in (0..wanted.len()).step_by(480) {
+        let error = error_at(delay, start..start + 480);
+        assert!(
+            error < 0.05,
+            "error {error} at sample {start}, delay {delay}"
+        );
+    }
 }
 
 fn temp_path(name: &str) -> PathBuf {
@@ -112,53 +155,24 @@ fn temp_path(name: &str) -> PathBuf {
 #[test]
 fn a_tone_becomes_a_playable_mono_aac_m4a() {
     let path = temp_path("tone.m4a");
-    let mut encoder = Encoder::create(&path).unwrap();
+    let tone = rising_tone();
     // Uneven chunks: callers are not required to match AAC's frame size.
-    for chunk in tone(440.0, 5).chunks(4_321) {
-        encoder.write(chunk).unwrap();
-    }
-    encoder.finish().unwrap();
+    encode(&path, &mut tone.chunks(4_321));
+    assert_holds(&path, &tone);
+}
 
-    let decoded = decode(&path);
-    let declared = declared_seconds(&path);
-    fs::remove_file(&path).unwrap();
-
-    assert!(decoded.is_aac_lc, "codec is not AAC-LC");
-    assert_eq!(decoded.channels, 1);
-    assert_eq!(decoded.rate, 48_000);
-
-    // The encoder may pad each end a little.
-    let seconds = decoded.samples.len() as f64 / 48_000.0;
-    assert!((5.0..5.1).contains(&seconds), "decoded {seconds} s");
-    assert!((4.95..5.1).contains(&declared), "declares {declared} s");
-
-    let bits_per_second = decoded.coded_bytes as f64 * 8.0 / seconds;
-    assert!(
-        (90_000.0..102_000.0).contains(&bits_per_second),
-        "{bits_per_second} bit/s"
-    );
-
-    // Between the padding, every 100 ms holds the tone and nothing else.
-    for (n, part) in decoded.samples[4_800..240_000].chunks(4_800).enumerate() {
-        let amplitude = amplitude_at(440.0, part);
-        assert!(
-            (0.45..0.55).contains(&amplitude),
-            "440 Hz amplitude {amplitude} in part {n}"
-        );
-        let elsewhere = amplitude_at(1_000.0, part);
-        assert!(elsewhere < 0.02, "1 kHz amplitude {elsewhere} in part {n}");
-    }
+#[test]
+fn one_long_write_is_kept_whole() {
+    let path = temp_path("long.m4a");
+    let tone = rising_tone();
+    encode(&path, &mut [tone.as_slice()].into_iter());
+    assert_holds(&path, &tone);
 }
 
 #[test]
 fn the_container_does_not_depend_on_the_file_name() {
     let path = temp_path("tone.unfinished");
-    let mut encoder = Encoder::create(&path).unwrap();
-    encoder.write(&tone(440.0, 1)).unwrap();
-    encoder.finish().unwrap();
-
-    let decoded = decode(&path);
-    fs::remove_file(&path).unwrap();
-
-    assert!(decoded.is_aac_lc, "codec is not AAC-LC");
+    let tone = rising_tone();
+    encode(&path, &mut tone.chunks(48_000));
+    assert_holds(&path, &tone);
 }

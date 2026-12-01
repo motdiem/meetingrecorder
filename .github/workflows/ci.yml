@@ -44,6 +44,17 @@ jobs:
             target
           key: ${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
 
+      - name: Ignore restored build outputs of this repository's own crates
+        run: |
+          # Cargo trusts file times: a restored output newer than the checkout would count as fresh.
+          Get-ChildItem crates -Recurse -File | ForEach-Object { $_.LastWriteTime = Get-Date }
+
+      - name: Check for unused manifest keys
+        run: |
+          # Cargo warns about these, but CARGO_BUILD_WARNINGS does not cover them.
+          $log = cargo fetch --locked 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $log -match 'unused manifest key') { throw $log }
+
       - run: cargo fmt --check
       - run: cargo clippy --locked --target ${{ matrix.target }} --all-targets
 
@@ -59,7 +70,7 @@ jobs:
       - name: Check that the exe carries its own C runtime
         run: |
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($env:EXE))
-          if ($text -match '(?i)vcruntime\d+\.dll|api-ms-win-crt-|ucrtbase\.dll') { throw "The exe needs $($Matches[0])" }
+          if ($text -match '(?i)(vcruntime|msvcp)\w*\.dll|msvcrt\.dll|ucrtbase\.dll|api-ms-win-crt-') { throw "The exe needs $($Matches[0])" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -50,6 +50,8 @@ impl Encoder {
     }
 
     /// Appends samples, which play one after another at [`SAMPLE_RATE`].
+    ///
+    /// After an error, part of `samples` may have been written: do not write them again.
     pub fn write(&mut self, samples: &[i16]) -> Result<(), Error> {
         // One second at a time, so that no buffer outgrows its 32-bit length.
         for second in samples.chunks(SAMPLE_RATE as usize) {
@@ -102,7 +104,8 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         // SAFETY: a `Session` exists only after both calls in `start` succeeded, and it is
-        // dropped on the thread that started it.
+        // dropped on the thread that started it, because its only owner, `Encoder`, is not
+        // `Send`.
         unsafe {
             let _ = MFShutdown();
             CoUninitialize();
@@ -112,7 +115,8 @@ impl Drop for Session {
 
 /// Without this, the file name's extension would choose the container.
 fn mp4() -> Result<IMFAttributes, Error> {
-    // SAFETY: the out pointer is a valid local, read only after the call succeeded.
+    // SAFETY: the out pointer is a valid local, read only after the call succeeded, and
+    // `SetGUID` copies the constants it is given.
     unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 1)?;
@@ -150,7 +154,8 @@ fn buffer_of(samples: &[i16]) -> Result<IMFMediaBuffer, Error> {
     // `write` passes at most one second, far below the limit of a `u32`.
     let bytes = u32::try_from(size_of_val(samples)).expect("at most one second of samples");
     // SAFETY: the buffer holds `bytes` bytes, which `samples` also does, and between `Lock`
-    // and `Unlock` the copy is the only access to it.
+    // and `Unlock` the copy is the only access to it. It is newly allocated, so it cannot
+    // overlap `samples`.
     unsafe {
         let buffer = MFCreateMemoryBuffer(bytes)?;
         let mut start = std::ptr::null_mut();
