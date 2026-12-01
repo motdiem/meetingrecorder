@@ -24,4 +24,4 @@ Tests run only on Windows, so on a Mac `cargo test` passes without running any. 
 
 Create a work branch before the first commit. `main` changes only through a pull request.
 
-When review findings change code, review those commits too, starting from the last reviewed commit. Repeat only if that pass finds a bug.
+When review findings change code, review those commits once, with one reviewer, starting from the last reviewed commit. Then stop: test the fixes for what that pass finds, and say they are unreviewed.
