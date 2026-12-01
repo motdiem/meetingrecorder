@@ -12,8 +12,8 @@ use std::{
 
 use capture_test::{Audio, Options, Stream, run};
 use engine::capture::{
-    Category, Change, ClockReading, Device, DeviceId, DeviceState, Direction, Failure, Format, Packet, Role,
-    StreamSettings,
+    Category, Change, ClockReading, Device, DeviceId, DeviceState, Direction, Failure, Format,
+    Packet, Role, StreamProperties, StreamSettings,
 };
 
 const RATE: u32 = 48_000;
@@ -62,6 +62,26 @@ impl World {
             .iter_mut()
             .find(|d| d.device.id.0 == id)
             .unwrap()
+    }
+
+    fn add(&mut self, id: &str, name: &str, direction: Direction, sound: Sound) {
+        self.devices.push(SimDevice {
+            device: Device {
+                id: DeviceId(id.into()),
+                name: name.into(),
+                direction,
+                state: DeviceState::Active,
+            },
+            sound,
+            apps: 1,
+            hides_apps: false,
+            hides_clock: false,
+            flags: [false; 3],
+            ppm: 0.0,
+            refuses: None,
+            open_takes: Duration::ZERO,
+            generation: 0,
+        });
     }
 
     fn set_default(&mut self, direction: Direction, role: Role, id: &str) {
@@ -113,8 +133,18 @@ impl Sim {
             world: Rc::default(),
             events: Vec::new(),
         };
-        sim.add("mic", "Desk microphone", Direction::Input, Sound::Steady(0.1));
-        sim.add("speakers", "Speakers", Direction::Output, Sound::Steady(0.2));
+        sim.add(
+            "mic",
+            "Desk microphone",
+            Direction::Input,
+            Sound::Steady(0.1),
+        );
+        sim.add(
+            "speakers",
+            "Speakers",
+            Direction::Output,
+            Sound::Steady(0.2),
+        );
         let mut world = sim.world.borrow_mut();
         for role in [Role::Default, Role::Communications] {
             world.set_default(Direction::Input, role, "mic");
@@ -137,23 +167,7 @@ impl Sim {
     }
 
     fn add(&mut self, id: &str, name: &str, direction: Direction, sound: Sound) {
-        self.world.borrow_mut().devices.push(SimDevice {
-            device: Device {
-                id: DeviceId(id.into()),
-                name: name.into(),
-                direction,
-                state: DeviceState::Active,
-            },
-            sound,
-            apps: 1,
-            hides_apps: false,
-            hides_clock: false,
-            flags: [false; 3],
-            ppm: 0.0,
-            refuses: None,
-            open_takes: Duration::ZERO,
-            generation: 0,
-        });
+        self.world.borrow_mut().add(id, name, direction, sound);
     }
 
     fn set(&mut self, id: &str, change: impl FnOnce(&mut SimDevice)) {
@@ -179,7 +193,12 @@ impl Audio for Sim {
         direction: Direction,
         role: Role,
     ) -> Result<Option<DeviceId>, Failure> {
-        Ok(self.world.borrow().defaults.get(&(direction, role)).cloned())
+        Ok(self
+            .world
+            .borrow()
+            .defaults
+            .get(&(direction, role))
+            .cloned())
     }
 
     fn open(
@@ -207,7 +226,7 @@ impl Audio for Sim {
     }
 
     fn changes(&mut self) -> Vec<Change> {
-        self.world.borrow_mut().changes.drain(..).collect()
+        std::mem::take(&mut self.world.borrow_mut().changes)
     }
 
     fn now(&self) -> Duration {
@@ -234,6 +253,14 @@ struct SimStream {
 }
 
 impl SimStream {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a count of frames, rounded down"
+    )]
+    fn whole_frames(&self) -> u64 {
+        self.position as u64
+    }
+
     fn alive(&self) -> Result<(), Failure> {
         let mut world = self.world.borrow_mut();
         if world.device(&self.device.0).generation == self.generation {
@@ -245,10 +272,10 @@ impl SimStream {
 
     fn reading(&self) -> ClockReading {
         ClockReading {
-            position: self.position as u64,
+            position: self.whole_frames(),
             frequency: RATE.into(),
             // As if the PC had been on for a day.
-            pc_time: 864_000_000_000 + (self.read_until.as_nanos() / 100) as u64,
+            pc_time: 864_000_000_000 + u64::try_from(self.read_until.as_nanos() / 100).unwrap(),
         }
     }
 }
@@ -283,9 +310,9 @@ impl Stream for SimStream {
             Sound::Zeros => 0.0,
             Sound::Steady(value) => value,
         };
-        let from = self.position as u64;
+        let from = self.whole_frames();
         self.position += elapsed.as_secs_f64() * f64::from(RATE) * (1.0 + ppm / 1e6);
-        let frames = self.position as u64 - from;
+        let frames = self.whole_frames() - from;
         Ok(Some(Packet {
             samples: vec![value; usize::try_from(frames).unwrap()],
             silent: flags[0],
@@ -346,13 +373,17 @@ impl Outcome {
         // 16-byte format: PCM, 1 channel, 48000 Hz, 96000 bytes/s, 2 bytes a frame, 16 bits.
         assert_eq!(
             &bytes[16..36],
-            &[16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0, 0x77, 1, 0, 2, 0, 16, 0]
+            &[
+                16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0, 0x77, 1, 0, 2, 0, 16, 0
+            ]
         );
         assert_eq!(&bytes[36..40], b"data");
         assert_eq!(u32_at(40), bytes.len() - 44);
         bytes[44..]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&sample| i16::from_le_bytes(sample))
             .collect()
     }
 
@@ -367,7 +398,11 @@ impl Outcome {
 
     #[track_caller]
     fn assert_says(&self, text: &str) {
-        assert!(self.report.contains(text), "no {text:?} in:\n{}", self.report);
+        assert!(
+            self.report.contains(text),
+            "no {text:?} in:\n{}",
+            self.report
+        );
     }
 
     #[track_caller]
@@ -471,8 +506,10 @@ fn the_stream_settings_asked_for_are_used_and_reported() {
     let sim = Sim::new();
     let world = Rc::clone(&sim.world);
     let settings = StreamSettings {
-        category: Some(Category::Communications),
-        raw: true,
+        properties: Some(StreamProperties {
+            category: Category::Communications,
+            raw: true,
+        }),
         by_id: true,
     };
 
@@ -616,7 +653,10 @@ fn drift_can_be_calculated_from_the_report() {
         ("microphone, recording 1, device 1", 120.0),
         ("default output, recording 1, device 2", -60.0),
     ] {
-        for start in ["  clock against the PC's", "  packet times against the PC's"] {
+        for start in [
+            "  clock against the PC's",
+            "  packet times against the PC's",
+        ] {
             for unit in [" ppm in all", " ppm while steady"] {
                 let reported = number_before(&outcome.report, heading, start, unit);
                 assert!((reported - ppm).abs() < 2.0, "{start}{unit}: {reported}");
@@ -668,4 +708,252 @@ fn the_report_says_when_a_clock_cannot_be_read() {
     let complaint = "default output: cannot read the clock: no clock (0x80004001)\n";
     assert_eq!(outcome.report.matches(complaint).count(), 1);
     outcome.assert_says("  clock against the PC's: too few to tell\n");
+}
+
+fn following(seconds: u64) -> Options {
+    Options {
+        follow: true,
+        ..options(seconds)
+    }
+}
+
+#[test]
+fn every_device_change_is_reported_with_its_time() {
+    let mut sim = Sim::with_headset();
+    sim.at(2, |world| {
+        world.changes.extend([
+            Change::State {
+                device: DeviceId("headset".into()),
+                state: DeviceState::Unplugged,
+            },
+            Change::Removed(DeviceId("headset".into())),
+            Change::Default {
+                direction: Direction::Output,
+                role: Role::Communications,
+                device: None,
+            },
+            Change::State {
+                device: DeviceId("who".into()),
+                state: DeviceState::Active,
+            },
+        ]);
+    });
+    sim.at(3, |world| {
+        world.add("usb", "USB microphone", Direction::Input, Sound::Zeros);
+        world.changes.push(Change::Added(DeviceId("usb".into())));
+        world.set_default(Direction::Input, Role::Default, "usb");
+    });
+
+    let outcome = record(sim, &options(5));
+
+    for line in [
+        "+0:00:02.000 Windows: device 3 is now unplugged",
+        "+0:00:02.000 Windows: device 3 was removed",
+        "+0:00:02.000 Windows: there is no communications output now",
+        "+0:00:02.000 Windows: an unknown device is now active",
+        "+0:00:03.000 device 4: USB microphone, input, active, default input",
+        "+0:00:03.000 Windows: device 4 was added",
+        "+0:00:03.000 Windows: the default input is now device 4",
+    ] {
+        outcome.assert_says(&format!("{line}\n"));
+    }
+}
+
+#[test]
+fn without_following_a_lost_device_stays_lost_and_the_rest_goes_on() {
+    let mut sim = Sim::new();
+    sim.at(2, |world| world.unplug("mic"));
+    sim.at(4, |world| world.plug_in("mic"));
+
+    let outcome = record(sim, &options(6));
+
+    outcome
+        .assert_says("+0:00:02.000 microphone: lost device 1: the device is gone (0x88890004)\n");
+    outcome.assert_says(
+        "microphone, recording 1, device 1\n  lasted 0:00:02.000, with 2.0 s of sound in 99 packets\n",
+    );
+    assert_eq!(
+        outcome.recordings(),
+        ["default-output-1.wav", "microphone-1.wav"]
+    );
+    outcome.assert_steady("microphone-1.wav", 3276, 2.0);
+    outcome.assert_steady("default-output-1.wav", 6553, 6.0);
+}
+
+#[test]
+fn without_following_a_new_default_is_not_recorded() {
+    let mut sim = Sim::new();
+    sim.at(2, |world| {
+        world.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
+        world.set_default(Direction::Output, Role::Default, "headset");
+    });
+
+    let outcome = record(sim, &options(5));
+
+    assert_eq!(
+        outcome.recordings(),
+        ["default-output-1.wav", "microphone-1.wav"]
+    );
+    outcome.assert_steady("default-output-1.wav", 6553, 5.0);
+}
+
+#[test]
+fn following_moves_to_the_new_default() {
+    let mut sim = Sim::new();
+    sim.at(2, |world| {
+        world.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
+        world.device("headset").open_takes = Duration::from_millis(300);
+        for role in [Role::Default, Role::Communications] {
+            world.set_default(Direction::Output, role, "headset");
+        }
+    });
+
+    let outcome = record(sim, &following(5));
+
+    outcome.assert_says("+0:00:02.000 default output: leaving device 2\n");
+    outcome.assert_says("+0:00:02.300 default output: opened device 3 as recording 2: ");
+    outcome.assert_says(
+        "+0:00:02.320 default output: first data, 0.320 s after the last of recording 1\n",
+    );
+    assert_eq!(
+        outcome.recordings(),
+        [
+            "default-output-1.wav",
+            "default-output-2.wav",
+            "microphone-1.wav"
+        ]
+    );
+    outcome.assert_steady("default-output-1.wav", 6553, 2.0);
+    outcome.assert_steady("default-output-2.wav", 9830, 2.7);
+    outcome.assert_steady("microphone-1.wav", 3276, 5.0);
+    outcome.assert_says("default output, recording 1, device 2\n  lasted 0:00:02.000");
+    outcome.assert_says("default output, recording 2, device 3\n  lasted 0:00:02.700");
+}
+
+#[test]
+fn following_picks_a_lost_device_up_when_it_returns() {
+    let mut sim = Sim::new();
+    sim.at(2, |world| world.unplug("mic"));
+    sim.at(5, |world| world.plug_in("mic"));
+
+    let outcome = record(sim, &following(8));
+
+    outcome
+        .assert_says("+0:00:02.000 microphone: lost device 1: the device is gone (0x88890004)\n");
+    let complaint = "microphone: could not open device 1: the device is gone (0x88890004)\n";
+    assert_eq!(outcome.report.matches(complaint).count(), 1);
+    outcome.assert_says("+0:00:05.000 microphone: opened device 1 as recording 2");
+    outcome.assert_steady("microphone-1.wav", 3276, 2.0);
+    outcome.assert_steady("microphone-2.wav", 3276, 3.0);
+}
+
+#[test]
+fn following_moves_to_the_default_that_replaces_a_lost_device() {
+    let mut sim = Sim::new();
+    sim.add(
+        "usb",
+        "USB microphone",
+        Direction::Input,
+        Sound::Steady(0.4),
+    );
+    // Windows may be slower to name the new default than the device is to die.
+    sim.at(2, |world| world.unplug("mic"));
+    sim.at(3, |world| {
+        world.set_default(Direction::Input, Role::Default, "usb");
+    });
+
+    let outcome = record(sim, &following(6));
+
+    outcome.assert_steady("microphone-1.wav", 3276, 2.0);
+    outcome.assert_steady("microphone-2.wav", 13107, 3.0);
+}
+
+#[test]
+fn following_records_the_communications_output_only_while_it_is_another_device() {
+    let mut sim = Sim::new();
+    sim.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
+    sim.at(2, |world| {
+        world.set_default(Direction::Output, Role::Communications, "headset");
+    });
+    sim.at(4, |world| {
+        world.set_default(Direction::Output, Role::Default, "headset");
+    });
+
+    let outcome = record(sim, &following(6));
+
+    outcome.assert_steady("communications-output-1.wav", 9830, 2.0);
+    outcome.assert_steady("default-output-1.wav", 6553, 4.0);
+    outcome.assert_steady("default-output-2.wav", 9830, 2.0);
+    assert_eq!(outcome.recordings().len(), 4);
+    let same = "communications output: same device as the default output\n";
+    assert_eq!(outcome.report.matches(same).count(), 2);
+}
+
+#[test]
+fn following_notices_a_change_that_windows_does_not_announce() {
+    let mut sim = Sim::new();
+    sim.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
+    sim.at(2, |world| {
+        world.set_default(Direction::Output, Role::Default, "headset");
+        world.changes.clear();
+    });
+
+    let outcome = record(sim, &following(6));
+
+    // The tool checks at least every second.
+    let seconds = outcome.samples("default-output-2.wav").len() as f64 / f64::from(RATE);
+    assert!((2.9..=4.0).contains(&seconds), "{seconds} s");
+}
+
+#[test]
+fn a_source_without_a_device_is_reported_and_the_rest_recorded() {
+    let sim = Sim::new();
+    sim.world
+        .borrow_mut()
+        .defaults
+        .remove(&(Direction::Input, Role::Default));
+
+    let outcome = record(sim, &options(5));
+
+    outcome.assert_says("+0:00:00.000 microphone: there is no such device\n");
+    assert_eq!(outcome.recordings(), ["default-output-1.wav"]);
+}
+
+#[test]
+fn a_pause_of_the_tool_itself_is_reported() {
+    let mut sim = Sim::new();
+    sim.add(
+        "slow",
+        "Slow headset",
+        Direction::Output,
+        Sound::Steady(0.3),
+    );
+    sim.set("slow", |d| d.open_takes = Duration::from_millis(2500));
+    sim.at(2, |world| {
+        world.set_default(Direction::Output, Role::Default, "slow");
+    });
+
+    let outcome = record(sim, &following(6));
+
+    outcome.assert_says(
+        "+0:00:04.520 this tool did not read for 2520 ms, so gaps here may be its own\n",
+    );
+    assert_eq!(outcome.report.matches("did not read").count(), 1);
+}
+
+#[test]
+fn the_report_holds_no_file_names_or_identifiers() {
+    let mut sim = Sim::with_headset();
+    sim.at(2, |world| world.unplug("headset"));
+    sim.at(3, |world| {
+        world.add("{id-5}", "USB", Direction::Input, Sound::Nothing);
+        world.set_default(Direction::Input, Role::Default, "{id-5}");
+    });
+
+    let outcome = record(sim, &following(20));
+
+    let folder = outcome.folder.file_name().unwrap().to_str().unwrap();
+    for private in [".wav", "report.txt", folder, "{id-5}", "/", "\\"] {
+        outcome.assert_does_not_say(private);
+    }
 }

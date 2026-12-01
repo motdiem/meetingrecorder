@@ -1,4 +1,10 @@
 //! Shared-mode capture of microphones and of what outputs play.
+//!
+//! What describes devices and sound is here, and compiles everywhere. [`wasapi`] gets it from
+//! Windows.
+
+#[cfg(windows)]
+pub mod wasapi;
 
 use std::{fmt, time::Duration};
 
@@ -68,12 +74,17 @@ pub enum Category {
 /// How to ask Windows for a stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamSettings {
-    /// `None` sets no category.
-    pub category: Option<Category>,
-    /// Ask for sound that Windows and the driver have not processed.
-    pub raw: bool,
+    /// `None` tells Windows nothing about the stream.
+    pub properties: Option<StreamProperties>,
     /// Get the device by its identifier instead of by its role.
     pub by_id: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamProperties {
+    pub category: Category,
+    /// Ask for sound that Windows and the driver have not processed.
+    pub raw: bool,
 }
 
 /// The shared-mode format a device is captured in.
@@ -91,7 +102,7 @@ pub struct Format {
 #[derive(Clone, Debug)]
 pub struct Packet {
     pub samples: Vec<f32>,
-    /// Windows says to treat the packet as silence.
+    /// Windows says to treat the packet as silence, so the samples are zeros.
     pub silent: bool,
     /// Windows says that sound is missing before this packet.
     pub discontinuity: bool,

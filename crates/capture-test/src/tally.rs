@@ -82,11 +82,7 @@ impl Tally {
     }
 
     /// Ends a second. Returns true if it is the first without data.
-    pub fn end_second(
-        &mut self,
-        now: Duration,
-        apps: Option<&Result<usize, Failure>>,
-    ) -> bool {
+    pub fn end_second(&mut self, now: Duration, apps: Option<&Result<usize, Failure>>) -> bool {
         let apps = apps_of(apps);
         let kind = match (self.apps_at_start, apps) {
             (start, end) if start == end => start,

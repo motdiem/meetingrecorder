@@ -11,5 +11,5 @@ mod tally;
 mod wav;
 
 pub use audio::{Audio, Stream};
-pub use options::Options;
+pub use options::{Options, USAGE};
 pub use session::run;
