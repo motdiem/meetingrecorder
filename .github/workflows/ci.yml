@@ -42,6 +42,11 @@ jobs:
           "encode-tone.exe, ${{ matrix.arch }}: $bytes bytes ({0:N0} KiB)" -f ($bytes / 1KB) |
             Tee-Object -Append $env:GITHUB_STEP_SUMMARY
 
+      - name: Check that the exe carries its own C runtime
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($env:EXE))
+          if ($text -match '(?i)vcruntime\d+\.dll|api-ms-win-crt-|ucrtbase\.dll') { throw "The exe needs $($Matches[0])" }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: encode-tone-${{ matrix.arch }}
