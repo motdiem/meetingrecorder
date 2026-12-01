@@ -13,7 +13,7 @@ use crate::{
     devices::{Devices, default_name, state_name},
     drift::Drift,
     report::{Report, clock_time},
-    tally::Tally,
+    tally::{LONG_PAUSE, Tally},
     wav::Wav,
 };
 
@@ -23,8 +23,6 @@ const CHECK_DEVICES_EVERY: Duration = Duration::from_secs(1);
 const COUNT_APPS_EVERY: Duration = Duration::from_millis(100);
 /// More breaks than this in one recording are counted, but have no line of their own.
 const BREAK_LINES: u64 = 100;
-/// A longer time between two reads is worth a line in the report.
-const LONG_PAUSE: Duration = Duration::from_millis(500);
 
 /// Records into `folder`, which must not exist yet.
 pub fn run<A: Audio>(audio: &mut A, options: &Options, folder: &Path) -> io::Result<()> {
@@ -479,7 +477,7 @@ impl<A: Audio> Session<'_, A> {
                     let text = format_args!("{name}: cannot count the apps playing: {failure}");
                     self.report.event(now, text)?;
                 }
-                open.tally.apps(&count);
+                open.tally.apps(now, &count);
                 apps = Some(count);
             }
             if second_is_over && open.tally.end_second(now) {
@@ -503,12 +501,17 @@ impl<A: Audio> Session<'_, A> {
             if now < open.next_clock {
                 continue;
             }
+            // A stream can take a moment to start, so its first readings do not count.
+            let counts = open.next_clock > open.opened;
             open.next_clock += CLOCK_EVERY;
+            if open.next_clock <= now {
+                // The tool was busy. Readings just after each other would say little.
+                open.next_clock = now + CLOCK_EVERY;
+            }
             open.flush(&mut self.report, source.name, now)?;
             let clock = match open.stream.clock() {
                 Ok(reading) => {
-                    // A clock can take a moment to start, so the first reading does not count.
-                    if now > open.opened {
+                    if counts {
                         open.clock_drift.add(reading);
                     }
                     reading_text(Some(&reading))
@@ -524,7 +527,9 @@ impl<A: Audio> Session<'_, A> {
                 }
             };
             let packet = open.last_packet;
-            if let Some(reading) = packet {
+            if let Some(reading) = packet
+                && counts
+            {
                 open.packet_drift.add(reading);
             }
             self.report.event(

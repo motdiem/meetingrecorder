@@ -3,6 +3,8 @@ use std::time::Duration;
 use engine::capture::{Failure, Packet};
 
 const SECOND: Duration = Duration::from_secs(1);
+/// A longer time without looking leaves what happened meanwhile unknown.
+pub const LONG_PAUSE: Duration = Duration::from_millis(500);
 
 /// What was happening on an output during one second.
 #[derive(Clone, Copy, PartialEq)]
@@ -24,6 +26,15 @@ impl From<&Result<usize, Failure>> for Apps {
             Err(_) => Self::Unknown,
         }
     }
+}
+
+/// What is known of the apps during a time, from best to worst.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Seen {
+    NoChange,
+    Change,
+    /// Not all of it.
+    Unknown,
 }
 
 #[derive(Default)]
@@ -49,10 +60,12 @@ pub struct Tally {
     second_ends: Duration,
     second_frames: u64,
     second_has_sound: bool,
-    /// What was seen so far in it.
-    second_apps: Apps,
+    seen: Seen,
+    /// What was seen in the one before.
+    seen_before: Seen,
+
     last_apps: Apps,
-    changed_this_second: bool,
+    looked: Duration,
     is_dry: bool,
 }
 
@@ -72,9 +85,10 @@ impl Tally {
             second_ends: now + SECOND,
             second_frames: 0,
             second_has_sound: false,
-            second_apps: apps,
+            seen: Seen::NoChange,
+            seen_before: Seen::NoChange,
             last_apps: apps,
-            changed_this_second: false,
+            looked: now,
             is_dry: false,
         }
     }
@@ -104,21 +118,29 @@ impl Tally {
         now >= self.second_ends
     }
 
-    /// Notes how many other apps are playing now.
-    pub fn apps(&mut self, apps: &Result<usize, Failure>) {
+    /// Notes how many other apps are playing now. After a long time without looking, what played
+    /// meanwhile is not known.
+    pub fn apps(&mut self, now: Duration, apps: &Result<usize, Failure>) {
         let before = std::mem::replace(&mut self.last_apps, apps.into());
-        self.changed_this_second |=
-            before != self.last_apps && ![before, self.last_apps].contains(&Apps::Unknown);
-        self.second_apps = match (self.second_apps, self.last_apps) {
-            (all, now) if all == now => all,
-            (Apps::Unknown, _) | (_, Apps::Unknown) => Apps::Unknown,
-            _ => Apps::Changing,
+        let looked_away = now - std::mem::replace(&mut self.looked, now) >= LONG_PAUSE;
+        let seen = match (before, self.last_apps) {
+            (Apps::Unknown, _) | (_, Apps::Unknown) => Seen::Unknown,
+            _ if looked_away => Seen::Unknown,
+            (before, now) if before != now => Seen::Change,
+            _ => Seen::NoChange,
         };
+        self.seen = self.seen.max(seen);
     }
 
     /// Ends a second. Returns true if it is the first without data.
     pub fn end_second(&mut self, now: Duration) -> bool {
-        let kind = self.second_apps;
+        // Sound can arrive a little after its app has stopped, so what was seen in the second
+        // before counts too.
+        let kind = match self.seen.max(self.seen_before) {
+            Seen::NoChange => self.last_apps,
+            Seen::Change => Apps::Changing,
+            Seen::Unknown => Apps::Unknown,
+        };
         let index = self.kinds.iter().position(|(k, _)| *k == kind);
         let index = index.unwrap_or_else(|| {
             self.kinds.push((kind, Seconds::default()));
@@ -137,14 +159,7 @@ impl Tally {
         self.second_ends = now + SECOND;
         self.second_frames = 0;
         self.second_has_sound = false;
-        // Sound can arrive a little after its app has stopped, so the next second is mixed too.
-        let changed = self.changed_this_second;
-        self.second_apps = if changed {
-            Apps::Changing
-        } else {
-            self.last_apps
-        };
-        self.changed_this_second = false;
+        self.seen_before = std::mem::replace(&mut self.seen, Seen::NoChange);
         let was_dry = std::mem::replace(&mut self.is_dry, !has_data);
         self.is_dry && !was_dry
     }
