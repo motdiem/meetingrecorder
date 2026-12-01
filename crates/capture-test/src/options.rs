@@ -28,7 +28,7 @@ Options that change how the streams are opened, to compare their effect on a cal
   --no-outputs       Record the microphone only
 ";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub length: Duration,
     pub microphone: bool,

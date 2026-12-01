@@ -188,3 +188,54 @@ jobs:
             }
             if ($report -match '^\+\S+ .+: (lost|cannot)\b') { throw 'A stream failed' }
           }
+
+  mutants:
+    name: mutants
+    # On main, no line differs from main.
+    if: github.ref != 'refs/heads/main' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MUTANTS_VERSION: 27.1.0
+      MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
+      # A mutant often leaves something unused. Denied, that would count as not building.
+      CARGO_BUILD_WARNINGS: allow
+      # The rest is for speed: the job builds and tests hundreds of times.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+      TMPDIR: /dev/shm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # To find where the branch left main.
+          fetch-depth: 0
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Install cargo-mutants
+        run: |
+          archive="$RUNNER_TEMP/cargo-mutants.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/sourcefrog/cargo-mutants/releases/download/v$MUTANTS_VERSION/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$MUTANTS_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C ~/.cargo/bin cargo-mutants
+
+      - name: Test the mutants of the changed lines
+        run: |
+          git diff origin/main...HEAD > "$RUNNER_TEMP/branch.diff"
+          status=0
+          cargo mutants --package capture-test --in-diff "$RUNNER_TEMP/branch.diff" --cargo-arg=--locked --jobs 4 || status=$?
+          # 3: the tests of a mutant did not end, which is noticing it. Others may have survived.
+          if [ $status -eq 3 ] && [ ! -s mutants.out/missed.txt ]; then status=0; fi
+          exit $status
+
+      - name: List the survivors
+        if: failure()
+        run: |
+          if [ -s mutants.out/missed.txt ]; then
+            printf 'Mutants that no test noticed:\n\n'
+            sed 's/^/    /' mutants.out/missed.txt
+          fi >> "$GITHUB_STEP_SUMMARY"

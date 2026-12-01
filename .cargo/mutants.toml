@@ -1,0 +1,19 @@
+# What cargo-mutants leaves out, and why. An expression matches a mutant's name, which
+# `cargo mutants --list` shows. It names the function and not the line, so that it survives edits.
+
+exclude_globs = [
+    # Built only on Windows, where it needs audio devices. The tests simulate both.
+    "crates/capture-test/src/pc.rs",
+    "crates/capture-test/src/main.rs",
+]
+
+exclude_re = [
+    # Same behaviour: no interval is exactly at the limit. Its share is `x - 1.0`, a multiple of
+    # 2^-53 for any `x` near 1, and `STEADY` is not.
+    'src/drift\.rs:.* replace < with <= in Drift::add',
+    # Harmless: the devices would be read again needlessly. One that is known is not described
+    # again, so at most the report would also list one that Windows has not announced.
+    'src/devices\.rs:.* replace Devices::knows -> bool with false',
+    # Runs only when the disk fails after the file was created, which the tests cannot cause.
+    'src/session\.rs:.* delete match arm Some\(Err\(error\)\) in Recording<S>::flush',
+]
