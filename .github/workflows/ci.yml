@@ -104,6 +104,91 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -Quiet '^Summary$' "$env:RUNNER_TEMP/capture-test/report.txt")) { throw 'The report has no summary' }
 
+      - name: Check capture-test's options
+        # A length that should be refused would otherwise run for hours.
+        timeout-minutes: 5
+        run: |
+          # A refused command line is expected below, and must not end the step.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $exe = "$env:RELEASE/capture-test.exe"
+          # The report states what the options became: category, processing, how devices are
+          # found, microphone, recorded, follow.
+          $cases = @(
+            @('', 'not set', 'default', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--follow', 'not set', 'default', 'role', 'default input', 'microphone, outputs', 'yes'),
+            @('--category other', 'other', 'default', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--category communications', 'communications', 'default', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--category media', 'media', 'default', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--category speech', 'speech', 'default', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--raw', 'other', 'raw', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--raw --category media', 'media', 'raw', 'role', 'default input', 'microphone, outputs', 'no'),
+            @('--by-id', 'not set', 'default', 'identifier', 'default input', 'microphone, outputs', 'no'),
+            @('--communications-microphone', 'not set', 'default', 'role', 'communications input', 'microphone, outputs', 'no'),
+            @('--no-microphone', 'not set', 'default', 'role', 'default input', 'outputs', 'no'),
+            @('--no-outputs', 'not set', 'default', 'role', 'default input', 'microphone', 'no')
+          )
+          $number = 0
+          foreach ($case in $cases) {
+            $number++
+            $options = @(-split $case[0] -ne '')
+            $out = "$env:RUNNER_TEMP/options-$number"
+            & $exe 1s @options --out $out | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "'$($case[0])' failed" }
+            $want = "category: $($case[1])", "processing: $($case[2])", "devices found by: $($case[3])",
+              "microphone: $($case[4])", "recorded: $($case[5])", "follow default devices: $($case[6])"
+            $report = Get-Content "$out/report.txt"
+            $start = [array]::IndexOf($report, 'Stream settings') + 5
+            $got = $report[$start..($start + 5)]
+            if (Compare-Object $want $got -SyncWindow 0) { throw "'$($case[0])' gave: $($got -join '; ')" }
+          }
+          $refused = '', '0s', '4h', '5', '5x', '1s --category', '1s --category music',
+            '1s --out', '1s --no-microphone --no-outputs', '1s --unknown'
+          foreach ($line in $refused) {
+            $options = @(-split $line -ne '')
+            $said = & $exe @options 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $said -notmatch 'Usage: capture-test') { throw "'$line' was not refused: $said" }
+          }
+          exit 0
+
+  # Apart from the job that builds and keeps the exes, because it installs a third-party driver.
+  capture:
+    name: x64, with an audio device
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: capture-test-x64
+          path: ${{ runner.temp }}/exe
+
+      - name: Install a virtual audio device
+        run: .github/scripts/install-audio-device.ps1
+
+      - name: Run capture-test
+        run: |
+          foreach ($options in @('--follow'), @('--by-id', '--raw')) {
+            $out = "$env:RUNNER_TEMP/capture-test$options"
+            & "$env:RUNNER_TEMP/exe/capture-test.exe" 5s @options --out $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $report = Get-Content "$out/report.txt"
+            if ($report -notcontains 'Summary') { throw 'The report has no summary' }
+            $opened = @($report | Select-String '^\+\S+ (.+): opened device \d+ as recording (\d+):')
+            if (@($opened | ForEach-Object { $_.Matches[0].Groups[1].Value }) -notcontains 'default output') { throw 'The output was not opened' }
+            foreach ($line in $opened) {
+              $file = "$($line.Matches[0].Groups[1].Value -replace ' ', '-')-$($line.Matches[0].Groups[2].Value).wav"
+              # A recording that received nothing is only a header of 44 bytes.
+              if ((Get-Item "$out/$file").Length -le 44) { throw "$file is empty" }
+            }
+            if ($report -match '^\+\S+ .+: (lost|cannot)\b') { throw 'A stream failed' }
+          }
+
   mutants:
     name: mutants
     # On main, no line differs from main.

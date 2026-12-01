@@ -9,7 +9,7 @@
 | x64 | `windows-2025` | Windows Server 2025 |
 | ARM64 | `windows-11-arm` | Windows 11 |
 
-Each of these checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
+Each of these checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It runs `capture-test` with each option, and checks that the report states the settings that the option should give, and that wrong command lines are refused. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
 
 Any rustc or clippy warning fails the run, and so do Cargo's lints and unused manifest keys. The clippy lints are set in `Cargo.toml`.
 
@@ -46,4 +46,23 @@ Windows Server does not always include Media Foundation, so it was an open quest
 
 ## Audio devices on the runners
 
-Neither runner has any: on 2026-12-01 `capture-test` found no device on `windows-2025` or `windows-11-arm`. CI therefore does not open a stream, and capture is checked by hand (see the [capture test](capture-test.md)).
+Neither runner has any: on 2026-12-01 `capture-test` found no device on `windows-2025` or `windows-11-arm`. On both, the job that builds the exes runs `capture-test` without one.
+
+Another job, `x64, with an audio device`, runs on `windows-2025` after the builds. It downloads the `capture-test.exe` they kept, installs [VB-CABLE](https://vb-audio.com/Cable/), a virtual device with an input and outputs, and records for five seconds twice, with different options. It fails unless each report says that the default output was opened and has a summary, each stream that was opened recorded something, and no stream failed on the way.
+
+This shows that `capture::wasapi` can list devices and find the defaults, open the output by loopback by role and by identifier, with and without stream properties, read packets, and convert a real device's format. It does not show:
+
+- That sound is recorded correctly. Windows gives this runner's loopback streams only zeros, even while a tone plays and the device's own level meter moves. A separate C# reader got the same zeros, so this is not the engine's doing.
+- Anything about the microphone, which Windows refuses to open here (access is denied). It refused the C# reader too. The job does not change the runner's privacy settings, and does not check the microphone unless it opens.
+- A category other than `other`: Windows refuses the loopback stream with any of the rest (0x80070057), for the C# reader too. Whether that is so on a PC is not known.
+- Changes of device, or how real hardware and its drivers behave. Those need a person at a PC (see the [capture test](capture-test.md)).
+
+### The driver
+
+[`install-audio-device.ps1`](../.github/scripts/install-audio-device.ps1) downloads the driver from its vendor, and stops unless the file has the SHA-256 recorded in the script and the driver is signed by Microsoft. No certificate is added, and nothing in the download is run except the driver itself. The script creates the device through Windows' own functions, so it needs no `devcon.exe` and no third-party action. It is for a runner, which is thrown away after the job: do not run it on a PC.
+
+The job has no secrets, a token that can only read the repository, and comes after the exes are kept. It is not fully isolated: like any job, it can reach the Actions cache and the artifacts of its own run through the runner, and a driver has full control of the runner. The SHA-256 is what limits that risk to the one file that was looked at.
+
+If the vendor replaces the file, the job fails with its new SHA-256. Do not just copy that in. Download the file, read the `.inf` and see what else changed, and then record the URL and the SHA-256. If the vendor's site is down, the job fails too, and can be run again later.
+
+VB-CABLE is donationware. Its licence does not allow it to be part of another program's installer, so it must not be shipped with the app. It is not stored in this repository.
