@@ -8,3 +8,6 @@ publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 engine = { path = "../engine" }
+
+[lints]
+workspace = true

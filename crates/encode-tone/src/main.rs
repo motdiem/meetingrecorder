@@ -24,6 +24,10 @@ fn encode_tone(path: &std::path::Path) -> Result<(), engine::Error> {
     const HERTZ: f64 = 440.0;
     const SECONDS: u32 = 10;
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a sine within the i16 range"
+    )]
     let samples: Vec<i16> = (0..SECONDS * engine::SAMPLE_RATE)
         .map(|n| {
             let seconds = f64::from(n) / f64::from(engine::SAMPLE_RATE);

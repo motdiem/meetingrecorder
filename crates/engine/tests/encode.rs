@@ -70,6 +70,10 @@ fn decode(path: &Path) -> Decoded {
     decoded
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a sine within the i16 range"
+)]
 fn tone(hertz: f64, seconds: u32) -> Vec<i16> {
     (0..seconds * SAMPLE_RATE)
         .map(|n| {

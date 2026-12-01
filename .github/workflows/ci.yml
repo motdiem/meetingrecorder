@@ -1,16 +1,22 @@
 name: CI
 
-on: push
+on:
+  push:
+  # For forks only: a push to this repository already runs.
+  pull_request:
 
 permissions:
   contents: read
 
 env:
   RUST_TOOLCHAIN: 1.100.1
+  # Also covers Cargo's own lints, which clippy's -D warnings does not.
+  CARGO_BUILD_WARNINGS: deny
 
 jobs:
   build:
     name: ${{ matrix.arch }}
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -30,8 +36,16 @@ jobs:
           rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component clippy,rustfmt --target ${{ matrix.target }}
           rustup default $env:RUST_TOOLCHAIN
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+
       - run: cargo fmt --check
-      - run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+      - run: cargo clippy --locked --target ${{ matrix.target }} --all-targets
 
       - name: Build
         run: cargo build --locked --release --target ${{ matrix.target }}
