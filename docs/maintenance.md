@@ -17,4 +17,4 @@ The Rust version is `RUST_TOOLCHAIN` in the workflow. Actions are pinned to a co
 
 ## The encoder on the runners
 
-Windows Server does not always include Media Foundation, so it was an open question whether the x64 runner could encode. It can: on 2026-12-01 the encode test passed on both `windows-2025` and `windows-11-arm`, so the encoder tests run on both architectures. The exe was 217 KiB for x64 and 214 KiB for ARM64.
+Windows Server does not always include Media Foundation, so it was an open question whether the x64 runner could encode. It can: on 2026-12-01 the encode test passed on both `windows-2025` and `windows-11-arm`, so the encoder tests run on both architectures.
