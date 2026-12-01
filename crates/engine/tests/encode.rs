@@ -2,7 +2,13 @@
 //! and checks the file with an unrelated decoder.
 #![cfg(windows)]
 
-use std::{env, f64::consts::TAU, fs, fs::File, path::Path};
+use std::{
+    env,
+    f64::consts::TAU,
+    fs,
+    fs::File,
+    path::{Path, PathBuf},
+};
 
 use engine::{Encoder, SAMPLE_RATE};
 use symphonia::core::{
@@ -84,9 +90,24 @@ fn amplitude_at(hertz: f64, samples: &[f32]) -> f64 {
     2.0 * re.hypot(im) / samples.len() as f64
 }
 
+/// The length that the file declares, which players show. Symphonia does not read it.
+fn declared_seconds(path: &Path) -> f64 {
+    let bytes = fs::read(path).unwrap();
+    let name = bytes.windows(4).position(|name| name == b"mvhd").unwrap();
+    // After the name come a version, flags and, in version 0, two 32-bit dates.
+    assert_eq!(bytes[name + 4], 0, "mvhd version");
+    let number =
+        |at: usize| u32::from_be_bytes(bytes[name + at..name + at + 4].try_into().unwrap());
+    f64::from(number(20)) / f64::from(number(16))
+}
+
+fn temp_path(name: &str) -> PathBuf {
+    env::temp_dir().join(format!("engine-{}-{name}", std::process::id()))
+}
+
 #[test]
 fn a_tone_becomes_a_playable_mono_aac_m4a() {
-    let path = env::temp_dir().join(format!("engine-tone-{}.m4a", std::process::id()));
+    let path = temp_path("tone.m4a");
     let mut encoder = Encoder::create(&path).unwrap();
     // Uneven chunks: callers are not required to match AAC's frame size.
     for chunk in tone(440.0, 5).chunks(4_321) {
@@ -95,15 +116,17 @@ fn a_tone_becomes_a_playable_mono_aac_m4a() {
     encoder.finish().unwrap();
 
     let decoded = decode(&path);
+    let declared = declared_seconds(&path);
     fs::remove_file(&path).unwrap();
 
     assert!(decoded.is_aac_lc, "codec is not AAC-LC");
     assert_eq!(decoded.channels, 1);
     assert_eq!(decoded.rate, 48_000);
 
-    // The encoder may add a little padding at each end, but must lose nothing.
+    // The encoder may pad each end a little.
     let seconds = decoded.samples.len() as f64 / 48_000.0;
-    assert!((5.0..5.1).contains(&seconds), "{seconds} s");
+    assert!((5.0..5.1).contains(&seconds), "decoded {seconds} s");
+    assert!((4.95..5.1).contains(&declared), "declares {declared} s");
 
     let bits_per_second = decoded.coded_bytes as f64 * 8.0 / seconds;
     assert!(
@@ -111,13 +134,27 @@ fn a_tone_becomes_a_playable_mono_aac_m4a() {
         "{bits_per_second} bit/s"
     );
 
-    // Skip the padding: one second from the middle holds the tone and nothing else.
-    let middle = &decoded.samples[96_000..144_000];
-    let amplitude = amplitude_at(440.0, middle);
-    assert!(
-        (0.48..0.52).contains(&amplitude),
-        "440 Hz amplitude {amplitude}"
-    );
-    let elsewhere = amplitude_at(1_000.0, middle);
-    assert!(elsewhere < 0.01, "1 kHz amplitude {elsewhere}");
+    // Between the padding, every 100 ms holds the tone and nothing else.
+    for (n, part) in decoded.samples[4_800..240_000].chunks(4_800).enumerate() {
+        let amplitude = amplitude_at(440.0, part);
+        assert!(
+            (0.45..0.55).contains(&amplitude),
+            "440 Hz amplitude {amplitude} in part {n}"
+        );
+        let elsewhere = amplitude_at(1_000.0, part);
+        assert!(elsewhere < 0.02, "1 kHz amplitude {elsewhere} in part {n}");
+    }
+}
+
+#[test]
+fn the_container_does_not_depend_on_the_file_name() {
+    let path = temp_path("tone.unfinished");
+    let mut encoder = Encoder::create(&path).unwrap();
+    encoder.write(&tone(440.0, 1)).unwrap();
+    encoder.finish().unwrap();
+
+    let decoded = decode(&path);
+    fs::remove_file(&path).unwrap();
+
+    assert!(decoded.is_aac_lc, "codec is not AAC-LC");
 }
