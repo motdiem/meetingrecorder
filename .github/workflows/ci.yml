@@ -1,16 +1,22 @@
 name: CI
 
-on: push
+on:
+  push:
+  # For forks only: a push to this repository already runs.
+  pull_request:
 
 permissions:
   contents: read
 
 env:
   RUST_TOOLCHAIN: 1.100.1
+  # Also covers Cargo's own lints, which clippy's -D warnings does not.
+  CARGO_BUILD_WARNINGS: deny
 
 jobs:
   build:
     name: ${{ matrix.arch }}
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -30,8 +36,29 @@ jobs:
           rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component clippy,rustfmt --target ${{ matrix.target }}
           rustup default $env:RUST_TOOLCHAIN
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+
+      - name: Ignore restored build outputs of this repository's own crates
+        run: |
+          # Cargo trusts file times: a restored output newer than the checkout would count as fresh.
+          Get-ChildItem crates -Recurse -File | ForEach-Object { $_.LastWriteTime = Get-Date }
+          # An exe that no longer builds would otherwise stay, and be tested and kept.
+          Remove-Item target/*/*/*.exe -ErrorAction Ignore
+
+      - name: Check for unused manifest keys
+        run: |
+          # Cargo warns about these, but CARGO_BUILD_WARNINGS does not cover them.
+          $log = cargo fetch --locked 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $log -match 'unused manifest key') { throw $log }
+
       - run: cargo fmt --check
-      - run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+      - run: cargo clippy --locked --target ${{ matrix.target }} --all-targets
 
       - name: Build
         run: cargo build --locked --release --target ${{ matrix.target }}
@@ -45,7 +72,7 @@ jobs:
       - name: Check that the exe carries its own C runtime
         run: |
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($env:EXE))
-          if ($text -match '(?i)vcruntime\d+\.dll|api-ms-win-crt-|ucrtbase\.dll') { throw "The exe needs $($Matches[0])" }
+          if ($text -match '(?i)(vcruntime|msvcp|msvcr|concrt|vccorlib|ucrtbase)\w*\.dll|api-ms-win-crt-') { throw "The exe needs $($Matches[0])" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

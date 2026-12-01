@@ -32,6 +32,8 @@ impl Encoder {
     /// Creates `path`, replacing any existing file.
     pub fn create(path: &Path) -> Result<Self, Error> {
         let session = Session::start()?;
+        // SAFETY: COM and Media Foundation are running on this thread, held by `session`, and
+        // every argument is a live object or a string that outlives the call.
         unsafe {
             let writer =
                 MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, &mp4()?)?;
@@ -48,6 +50,8 @@ impl Encoder {
     }
 
     /// Appends samples, which play one after another at [`SAMPLE_RATE`].
+    ///
+    /// After an error, part of `samples` may have been written: do not write them again.
     pub fn write(&mut self, samples: &[i16]) -> Result<(), Error> {
         // One second at a time, so that no buffer outgrows its 32-bit length.
         for second in samples.chunks(SAMPLE_RATE as usize) {
@@ -59,6 +63,8 @@ impl Encoder {
     fn write_buffer(&mut self, samples: &[i16]) -> Result<(), Error> {
         let end = self.samples_written + samples.len() as u64;
         let start_time = time_at(self.samples_written);
+        // SAFETY: Media Foundation is running, and the objects belong to this thread, which
+        // is the one that created them because `Encoder` is not `Send`.
         unsafe {
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer_of(samples)?)?;
@@ -72,6 +78,7 @@ impl Encoder {
 
     /// Completes the file. Until this returns, the file is not playable.
     pub fn finish(self) -> Result<(), Error> {
+        // SAFETY: `writer` is live, and on the thread that created it.
         unsafe { self.writer.Finalize() }
     }
 }
@@ -81,6 +88,8 @@ struct Session;
 
 impl Session {
     fn start() -> Result<Self, Error> {
+        // SAFETY: each call takes plain values. Each successful start is paired with one
+        // stop, here or in `Drop`, on this same thread.
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_LITE) {
@@ -94,6 +103,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // SAFETY: a `Session` exists only after both calls in `start` succeeded, and it is
+        // dropped on the thread that started it, because its only owner, `Encoder`, is not
+        // `Send`.
         unsafe {
             let _ = MFShutdown();
             CoUninitialize();
@@ -103,6 +115,8 @@ impl Drop for Session {
 
 /// Without this, the file name's extension would choose the container.
 fn mp4() -> Result<IMFAttributes, Error> {
+    // SAFETY: the out pointer is a valid local, read only after the call succeeded, and
+    // `SetGUID` copies the constants it is given.
     unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 1)?;
@@ -114,6 +128,7 @@ fn mp4() -> Result<IMFAttributes, Error> {
 
 fn aac_type() -> Result<IMFMediaType, Error> {
     let aac = mono_16_bit(&MFAudioFormat_AAC)?;
+    // SAFETY: `aac` is live and the arguments are plain values.
     unsafe { aac.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, BYTES_PER_SECOND)? };
     Ok(aac)
 }
@@ -123,6 +138,7 @@ fn pcm_type() -> Result<IMFMediaType, Error> {
 }
 
 fn mono_16_bit(format: &windows::core::GUID) -> Result<IMFMediaType, Error> {
+    // SAFETY: `media` is live and the arguments are plain values or live references.
     unsafe {
         let media = MFCreateMediaType()?;
         media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -135,12 +151,15 @@ fn mono_16_bit(format: &windows::core::GUID) -> Result<IMFMediaType, Error> {
 }
 
 fn buffer_of(samples: &[i16]) -> Result<IMFMediaBuffer, Error> {
-    let bytes = size_of_val(samples) as u32;
+    // `write` passes at most one second, far below the limit of a `u32`.
+    let bytes = u32::try_from(size_of_val(samples)).expect("at most one second of samples");
+    // SAFETY: the buffer holds `bytes` bytes, which `samples` also does, and between `Lock`
+    // and `Unlock` the copy is the only access to it. It is newly allocated, so it cannot
+    // overlap `samples`.
     unsafe {
         let buffer = MFCreateMemoryBuffer(bytes)?;
         let mut start = std::ptr::null_mut();
         buffer.Lock(&mut start, None, None)?;
-        // `Lock` gave exclusive access to at least `bytes` bytes.
         std::ptr::copy_nonoverlapping(samples.as_ptr().cast(), start, bytes as usize);
         buffer.Unlock()?;
         buffer.SetCurrentLength(bytes)?;
