@@ -11,3 +11,7 @@ The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created when first needed. See `docs/agents/domain.md`.
+
+## Documentation
+
+Update the docs in the same commit or PR as the change they describe. This covers the README, everything in `docs/` and the ADRs. Docs describe only what exists: no plans, and nothing the code does not do yet. Record a decision that is hard to reverse as an ADR in `docs/adr/`.
