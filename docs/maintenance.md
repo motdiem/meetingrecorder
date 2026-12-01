@@ -22,3 +22,7 @@ The Rust version is `RUST_TOOLCHAIN` in the workflow. Actions are pinned to a co
 ## The encoder on the runners
 
 Windows Server does not always include Media Foundation, so it was an open question whether the x64 runner could encode. It can: on 2026-12-01 the encode test passed on both `windows-2025` and `windows-11-arm`, so the encoder tests run on both architectures.
+
+## Audio devices on the runners
+
+Neither runner has any: on 2026-12-01 `capture-test` found no device on `windows-2025` or `windows-11-arm`. CI therefore does not open a stream, and capture is checked by hand (see the [capture test](capture-test.md)).
