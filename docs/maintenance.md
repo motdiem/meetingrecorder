@@ -9,7 +9,7 @@
 | x64 | `windows-2025` | Windows Server 2025 |
 | ARM64 | `windows-11-arm` | Windows 11 |
 
-Each run checks formatting and lints, builds the release exe, reports its size in the run summary, keeps it as an artifact, runs the tests, and runs the exe. It also fails if the exe needs the C runtime DLLs, which the runners have but a user's PC may not.
+Each run checks formatting and lints, builds the release exe, reports its size in the run summary, keeps it as an artifact, runs the tests, and runs the exe. It also fails if the exe needs any C runtime DLL, because the exe must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exe there would not show it.
 
 Pull requests from forks are not built.
 

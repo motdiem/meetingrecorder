@@ -33,7 +33,8 @@ impl Encoder {
     pub fn create(path: &Path) -> Result<Self, Error> {
         let session = Session::start()?;
         unsafe {
-            let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, None)?;
+            let writer =
+                MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, &mp4()?)?;
             let stream = writer.AddStream(&aac_type()?)?;
             writer.SetInputMediaType(stream, &pcm_type()?, None)?;
             writer.BeginWriting()?;
@@ -48,18 +49,25 @@ impl Encoder {
 
     /// Appends samples, which play one after another at [`SAMPLE_RATE`].
     pub fn write(&mut self, samples: &[i16]) -> Result<(), Error> {
-        if samples.is_empty() {
-            return Ok(());
+        // One second at a time, so that no buffer outgrows its 32-bit length.
+        for second in samples.chunks(SAMPLE_RATE as usize) {
+            self.write_buffer(second)?;
         }
-        let start = time_at(self.samples_written);
-        self.samples_written += samples.len() as u64;
+        Ok(())
+    }
+
+    fn write_buffer(&mut self, samples: &[i16]) -> Result<(), Error> {
+        let end = self.samples_written + samples.len() as u64;
+        let start_time = time_at(self.samples_written);
         unsafe {
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer_of(samples)?)?;
-            sample.SetSampleTime(start)?;
-            sample.SetSampleDuration(time_at(self.samples_written) - start)?;
-            self.writer.WriteSample(self.stream, &sample)
+            sample.SetSampleTime(start_time)?;
+            sample.SetSampleDuration(time_at(end) - start_time)?;
+            self.writer.WriteSample(self.stream, &sample)?;
         }
+        self.samples_written = end;
+        Ok(())
     }
 
     /// Completes the file. Until this returns, the file is not playable.
@@ -90,6 +98,17 @@ impl Drop for Session {
             let _ = MFShutdown();
             CoUninitialize();
         }
+    }
+}
+
+/// Without this, the file name's extension would choose the container.
+fn mp4() -> Result<IMFAttributes, Error> {
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 1)?;
+        let attributes = attributes.expect("MFCreateAttributes succeeded");
+        attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        Ok(attributes)
     }
 }
 

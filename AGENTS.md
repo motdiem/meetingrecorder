@@ -14,4 +14,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created when
 
 ## Documentation
 
-Update the docs in the same commit or PR as the change they describe. This covers the README, everything in `docs/` and the ADRs. Docs describe only what exists: no plans, and nothing the code does not do yet. Record a decision that is hard to reverse as an ADR in `docs/adr/`.
+Update the docs in the same commit or PR as the change they describe. This covers the README and everything in `docs/`. Docs describe only what exists: no plans, and nothing the code does not do yet. Record a decision that is hard to reverse as an ADR in `docs/adr/`. ADRs may record decisions the code does not carry out yet.

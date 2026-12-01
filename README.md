@@ -6,7 +6,7 @@ It does not record anything yet. What exists so far is the part that writes an `
 
 ## Try it
 
-Every CI run keeps `encode-tone.exe` for x64 and ARM64 as artifacts. To write ten seconds of a 440 Hz tone:
+CI builds `encode-tone.exe` for x64 and ARM64 and keeps them as artifacts for 90 days. To write ten seconds of a 440 Hz tone:
 
 ```
 encode-tone.exe tone.m4a
