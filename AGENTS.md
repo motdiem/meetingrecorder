@@ -19,3 +19,9 @@ Update the docs in the same commit or PR as the change they describe. This cover
 ## Testing
 
 Tests run only on Windows, so on a Mac `cargo test` passes without running any. Type-check with `cargo clippy --target x86_64-pc-windows-msvc --all-targets` and run the tests through CI.
+
+## Workflow
+
+Create a work branch before the first commit. `main` changes only through a pull request.
+
+When review findings change code, review those commits too, starting from the last reviewed commit. Repeat only if that pass finds a bug.
