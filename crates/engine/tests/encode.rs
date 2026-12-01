@@ -78,8 +78,8 @@ fn decode(path: &Path) -> Decoded {
     decoded
 }
 
-/// Five seconds of a rising tone, so that no two parts are alike. It fades in and out
-/// over 10 ms, because AAC cannot reproduce an abrupt edge exactly.
+/// Five seconds of a rising tone, so that missing or moved parts show. It fades in and
+/// out over 50 ms, because AAC encoders reproduce a quicker edge less exactly.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a sine within the i16 range"
@@ -89,7 +89,7 @@ fn rising_tone() -> Vec<i16> {
         .map(|n| {
             let seconds = f64::from(n) / 48_000.0;
             let hertz_so_far = 300.0 * seconds + 100.0 * seconds * seconds;
-            let fade = f64::from(n.min(239_999 - n)) / 480.0;
+            let fade = f64::from(n.min(239_999 - n)) / 2_400.0;
             ((TAU * hertz_so_far).sin() * fade.min(1.0) * 16_384.0) as i16
         })
         .collect()
@@ -138,12 +138,23 @@ fn assert_holds(path: &Path, tone: &[i16]) {
         .min_by(|&a, &b| error_at(a, 100_000..104_800).total_cmp(&error_at(b, 100_000..104_800)))
         .unwrap();
 
-    // Every 10 ms must match, down to the first and last. The tone itself has an RMS of 0.35.
+    // Every 10 ms must match. The tone itself has an RMS of 0.35, but the fades are quiet
+    // enough that about 10 ms missing from either end would pass.
     for start in (0..wanted.len()).step_by(480) {
         let error = error_at(delay, start..start + 480);
         assert!(
             error < 0.05,
             "error {error} at sample {start}, delay {delay}"
+        );
+    }
+
+    // What surrounds the tone is the encoder's padding, which must be near silence.
+    let end = delay + wanted.len();
+    for (n, sample) in decoded.samples.iter().enumerate() {
+        let is_padding = n < delay || n >= end;
+        assert!(
+            !is_padding || sample.abs() < 0.05,
+            "padding sample {n} is {sample}"
         );
     }
 }

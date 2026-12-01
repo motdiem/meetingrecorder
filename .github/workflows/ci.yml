@@ -48,6 +48,8 @@ jobs:
         run: |
           # Cargo trusts file times: a restored output newer than the checkout would count as fresh.
           Get-ChildItem crates -Recurse -File | ForEach-Object { $_.LastWriteTime = Get-Date }
+          # An exe that no longer builds would otherwise stay, and be tested and kept.
+          Remove-Item target/*/*/*.exe -ErrorAction Ignore
 
       - name: Check for unused manifest keys
         run: |
@@ -70,7 +72,7 @@ jobs:
       - name: Check that the exe carries its own C runtime
         run: |
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($env:EXE))
-          if ($text -match '(?i)(vcruntime|msvcp)\w*\.dll|msvcrt\.dll|ucrtbase\.dll|api-ms-win-crt-') { throw "The exe needs $($Matches[0])" }
+          if ($text -match '(?i)(vcruntime|msvcp|msvcr|concrt|vccorlib|ucrtbase)\w*\.dll|api-ms-win-crt-') { throw "The exe needs $($Matches[0])" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
