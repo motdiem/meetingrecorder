@@ -115,8 +115,10 @@ jobs:
       MUTANTS_SHA256: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
       # A mutant often leaves something unused. Denied, that would count as not building.
       CARGO_BUILD_WARNINGS: allow
-      # Building takes most of the time.
+      # The rest is for speed: the job builds and tests hundreds of times.
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+      TMPDIR: /dev/shm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,7 +142,7 @@ jobs:
         run: |
           git diff origin/main...HEAD > "$RUNNER_TEMP/branch.diff"
           status=0
-          cargo mutants --package capture-test --in-diff "$RUNNER_TEMP/branch.diff" --cargo-arg=--locked --jobs 2 || status=$?
+          cargo mutants --package capture-test --in-diff "$RUNNER_TEMP/branch.diff" --cargo-arg=--locked --jobs 4 || status=$?
           # 3: the tests of a mutant did not end, which is noticing it. Others may have survived.
           if [ $status -eq 3 ] && [ ! -s mutants.out/missed.txt ]; then status=0; fi
           exit $status
