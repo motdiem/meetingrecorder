@@ -61,6 +61,8 @@ struct World {
     /// The default devices that Windows cannot name.
     hides_defaults: Vec<(Direction, Role)>,
     opened: Vec<(DeviceId, Role, StreamSettings)>,
+    /// How often the apps playing were counted.
+    app_counts: usize,
 }
 
 impl World {
@@ -367,6 +369,7 @@ impl Stream for SimStream {
     fn apps_playing(&mut self) -> Result<usize, Failure> {
         self.alive()?;
         let mut world = self.world.borrow_mut();
+        world.app_counts += 1;
         let device = world.device(&self.device.0);
         if device.hides_apps {
             return Err(Failure {
@@ -941,21 +944,18 @@ fn following_records_the_communications_output_only_while_it_is_another_device()
 }
 
 #[test]
-fn following_notices_a_change_that_windows_does_not_announce() {
+fn following_checks_once_a_second_for_a_change_that_windows_does_not_announce() {
     let mut sim = Sim::new();
     sim.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
-    sim.at(2.0, |world| {
+    sim.at(2.5, |world| {
         world.set_default(Direction::Output, Role::Default, "headset");
         world.changes.clear();
     });
 
     let outcome = record(sim, &following(6));
 
-    // The tool checks at least every second.
-    let seconds = outcome.samples("default-output-2.wav").len() as f64 / f64::from(RATE);
-    assert!((2.9..=4.0).contains(&seconds), "{seconds} s");
-    outcome.assert_steady("default-output-2.wav", 9830, seconds);
-    outcome.assert_steady("default-output-1.wav", 6553, 6.0 - seconds);
+    outcome.assert_steady("default-output-1.wav", 6553, 3.0);
+    outcome.assert_steady("default-output-2.wav", 9830, 3.0);
 }
 
 #[test]
@@ -1369,4 +1369,46 @@ fn a_stop_of_over_50_ms_is_left_out_of_the_steady_drift() {
     assert!(steady.abs() < 2.0, "{steady} ppm");
     let intervals = number_before(&outcome.report, heading, start, " of 5 intervals");
     assert!((intervals - 4.0).abs() < 0.1, "{intervals}");
+}
+
+#[test]
+fn the_apps_playing_are_counted_ten_times_a_second() {
+    let sim = Sim::new();
+    let world = Rc::clone(&sim.world);
+
+    record(sim, &options(5));
+
+    // Once more when the output is opened.
+    assert_eq!(world.borrow().app_counts, 51);
+}
+
+#[test]
+fn times_are_in_hours_minutes_and_seconds() {
+    let mut sim = Sim::new();
+    let hours = Duration::from_millis(7_384_560);
+    sim.set("speakers", |d| d.open_takes = hours);
+
+    let outcome = record(
+        sim,
+        &Options {
+            microphone: false,
+            ..options(1)
+        },
+    );
+
+    outcome.assert_says("+2:03:04.560 default output: opened device 2 as recording 1: ");
+}
+
+#[test]
+fn a_packet_is_compared_with_the_clock_only_once() {
+    let mut sim = Sim::new();
+    sim.at(25.0, |world| world.device("mic").sound = Sound::Nothing);
+
+    let outcome = record(sim, &options(60));
+
+    // The last packet stays the same from 30 s on.
+    let heading = "microphone, recording 1, device 1";
+    let start = "  packet times against the PC's";
+    let intervals = number_before(&outcome.report, heading, start, " intervals)");
+    assert!((intervals - 2.0).abs() < 0.1, "{intervals} intervals");
 }
