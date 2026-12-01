@@ -1,0 +1,153 @@
+use std::path::Path;
+
+use windows::{
+    Win32::{Media::MediaFoundation::*, System::Com::*},
+    core::HSTRING,
+};
+
+/// Samples per second expected by [`Encoder::write`].
+pub const SAMPLE_RATE: u32 = 48_000;
+
+/// 96 kbps. The encoder accepts only 12, 16, 20 and 24 thousand bytes per second.
+const BYTES_PER_SECOND: u32 = 12_000;
+
+/// Media Foundation counts time in 100 ns units.
+const UNITS_PER_SECOND: u64 = 10_000_000;
+
+/// Why a recording could not be encoded.
+pub type Error = windows::core::Error;
+
+/// Writes mono 16-bit 48 kHz PCM to an AAC-LC `.m4a` at 96 kbps.
+///
+/// Use an encoder only on the thread that created it.
+pub struct Encoder {
+    writer: IMFSinkWriter,
+    stream: u32,
+    samples_written: u64,
+    // Last, so that it outlives the writer: fields drop in declaration order.
+    _session: Session,
+}
+
+impl Encoder {
+    /// Creates `path`, replacing any existing file.
+    pub fn create(path: &Path) -> Result<Self, Error> {
+        let session = Session::start()?;
+        unsafe {
+            let writer =
+                MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, &mp4()?)?;
+            let stream = writer.AddStream(&aac_type()?)?;
+            writer.SetInputMediaType(stream, &pcm_type()?, None)?;
+            writer.BeginWriting()?;
+            Ok(Self {
+                writer,
+                stream,
+                samples_written: 0,
+                _session: session,
+            })
+        }
+    }
+
+    /// Appends samples, which play one after another at [`SAMPLE_RATE`].
+    pub fn write(&mut self, samples: &[i16]) -> Result<(), Error> {
+        // One second at a time, so that no buffer outgrows its 32-bit length.
+        for second in samples.chunks(SAMPLE_RATE as usize) {
+            self.write_buffer(second)?;
+        }
+        Ok(())
+    }
+
+    fn write_buffer(&mut self, samples: &[i16]) -> Result<(), Error> {
+        let end = self.samples_written + samples.len() as u64;
+        let start_time = time_at(self.samples_written);
+        unsafe {
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&buffer_of(samples)?)?;
+            sample.SetSampleTime(start_time)?;
+            sample.SetSampleDuration(time_at(end) - start_time)?;
+            self.writer.WriteSample(self.stream, &sample)?;
+        }
+        self.samples_written = end;
+        Ok(())
+    }
+
+    /// Completes the file. Until this returns, the file is not playable.
+    pub fn finish(self) -> Result<(), Error> {
+        unsafe { self.writer.Finalize() }
+    }
+}
+
+/// Keeps Media Foundation running on this thread.
+struct Session;
+
+impl Session {
+    fn start() -> Result<Self, Error> {
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_LITE) {
+                CoUninitialize();
+                return Err(error);
+            }
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = MFShutdown();
+            CoUninitialize();
+        }
+    }
+}
+
+/// Without this, the file name's extension would choose the container.
+fn mp4() -> Result<IMFAttributes, Error> {
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 1)?;
+        let attributes = attributes.expect("MFCreateAttributes succeeded");
+        attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        Ok(attributes)
+    }
+}
+
+fn aac_type() -> Result<IMFMediaType, Error> {
+    let aac = mono_16_bit(&MFAudioFormat_AAC)?;
+    unsafe { aac.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, BYTES_PER_SECOND)? };
+    Ok(aac)
+}
+
+fn pcm_type() -> Result<IMFMediaType, Error> {
+    mono_16_bit(&MFAudioFormat_PCM)
+}
+
+fn mono_16_bit(format: &windows::core::GUID) -> Result<IMFMediaType, Error> {
+    unsafe {
+        let media = MFCreateMediaType()?;
+        media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        media.SetGUID(&MF_MT_SUBTYPE, format)?;
+        media.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        media.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, SAMPLE_RATE)?;
+        media.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)?;
+        Ok(media)
+    }
+}
+
+fn buffer_of(samples: &[i16]) -> Result<IMFMediaBuffer, Error> {
+    let bytes = size_of_val(samples) as u32;
+    unsafe {
+        let buffer = MFCreateMemoryBuffer(bytes)?;
+        let mut start = std::ptr::null_mut();
+        buffer.Lock(&mut start, None, None)?;
+        // `Lock` gave exclusive access to at least `bytes` bytes.
+        std::ptr::copy_nonoverlapping(samples.as_ptr().cast(), start, bytes as usize);
+        buffer.Unlock()?;
+        buffer.SetCurrentLength(bytes)?;
+        Ok(buffer)
+    }
+}
+
+fn time_at(samples: u64) -> i64 {
+    (samples * UNITS_PER_SECOND / u64::from(SAMPLE_RATE)) as i64
+}
