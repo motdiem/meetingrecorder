@@ -2,7 +2,9 @@ use engine::capture::ClockReading;
 
 /// An interval is steady if both clocks agree within this share of it. A device whose clock
 /// stood still for part of it does not.
-const STEADY: f64 = 0.001;
+/// Any closer, and a clock whose readings jitter would lose its slow intervals more often than
+/// its fast ones, or the reverse.
+const STEADY: f64 = 0.005;
 
 /// Compares a device's clock with the PC's.
 #[derive(Default)]

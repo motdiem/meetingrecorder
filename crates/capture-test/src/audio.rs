@@ -27,8 +27,8 @@ pub trait Audio {
         settings: &StreamSettings,
     ) -> Result<Self::Stream, Failure>;
 
-    /// What was announced since the last call.
-    fn changes(&mut self) -> Vec<Change>;
+    /// What was announced since the last call, and when.
+    fn changes(&mut self) -> Vec<(Duration, Change)>;
 
     /// Time since the recording began.
     fn now(&self) -> Duration;
@@ -45,6 +45,6 @@ pub trait Stream {
 
     fn clock(&mut self) -> Result<ClockReading, Failure>;
 
-    /// How many other apps have a running stream on this output.
+    /// How many other processes have a running stream on this output.
     fn apps_playing(&mut self) -> Result<usize, Failure>;
 }

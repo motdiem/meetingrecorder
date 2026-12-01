@@ -52,8 +52,12 @@ impl Audio for Pc {
             .map(PcStream)
     }
 
-    fn changes(&mut self) -> Vec<Change> {
-        self.devices.changes()
+    fn changes(&mut self) -> Vec<(Duration, Change)> {
+        self.devices
+            .changes()
+            .into_iter()
+            .map(|(at, change)| (at.saturating_duration_since(self.start), change))
+            .collect()
     }
 
     fn now(&self) -> Duration {

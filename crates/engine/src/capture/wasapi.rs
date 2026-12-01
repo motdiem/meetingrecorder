@@ -1,10 +1,12 @@
 //! Capture through WASAPI. Use each object only on the thread that created it.
 
 use std::{
+    collections::HashSet,
     ffi::c_void,
     marker::PhantomData,
     ptr,
     sync::mpsc::{self, Receiver, Sender},
+    time::Instant,
 };
 
 use windows::{
@@ -30,7 +32,7 @@ use super::{
 pub struct Devices {
     enumerator: IMMDeviceEnumerator,
     listener: IMMNotificationClient,
-    changes: Receiver<Change>,
+    changes: Receiver<(Instant, Change)>,
     // Last, so that it outlives the objects above: fields drop in declaration order.
     _com: Com,
 }
@@ -117,8 +119,8 @@ impl Devices {
         Capture::start(endpoint, direction, settings.properties)
     }
 
-    /// What Windows announced since the last call.
-    pub fn changes(&self) -> Vec<Change> {
+    /// What Windows announced since the last call, and when.
+    pub fn changes(&self) -> Vec<(Instant, Change)> {
         self.changes.try_iter().collect()
     }
 
@@ -265,9 +267,9 @@ impl Capture {
         })
     }
 
-    /// How many other apps' streams are running on this device.
+    /// How many other processes have a stream running on this device.
     pub fn apps_playing(&mut self) -> Result<usize, Failure> {
-        let mut playing = 0;
+        let mut playing = HashSet::new();
         // SAFETY: the objects are live, and the index is below the count.
         unsafe {
             // A manager that is kept may not know the sessions that began after it.
@@ -277,11 +279,11 @@ impl Capture {
                 let session = sessions.GetSession(index)?;
                 let process = session.cast::<IAudioSessionControl2>()?.GetProcessId()?;
                 if session.GetState()? == AudioSessionStateActive && process != std::process::id() {
-                    playing += 1;
+                    playing.insert(process);
                 }
             }
         }
-        Ok(playing)
+        Ok(playing.len())
     }
 }
 
@@ -297,13 +299,13 @@ impl Drop for Capture {
 /// Passes on what Windows announces. Windows calls it on its own threads, and must not wait.
 #[implement(IMMNotificationClient)]
 struct Listener {
-    sender: Sender<Change>,
+    sender: Sender<(Instant, Change)>,
 }
 
 impl Listener {
     fn send(&self, change: Change) {
         // This fails only if `Devices` is gone, and then nobody needs the change.
-        let _ = self.sender.send(change);
+        let _ = self.sender.send((Instant::now(), change));
     }
 }
 

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use engine::capture::{Failure, Packet};
 
-pub const SECOND: Duration = Duration::from_secs(1);
+const SECOND: Duration = Duration::from_secs(1);
 
 /// What was happening on an output during one second.
 #[derive(Clone, Copy, PartialEq)]
@@ -14,6 +14,16 @@ enum Apps {
     Unknown,
     /// Not an output.
     DoesNotApply,
+}
+
+impl From<&Result<usize, Failure>> for Apps {
+    fn from(apps: &Result<usize, Failure>) -> Self {
+        match apps {
+            Ok(0) => Self::None,
+            Ok(_) => Self::Some,
+            Err(_) => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -39,12 +49,17 @@ pub struct Tally {
     second_ends: Duration,
     second_frames: u64,
     second_has_sound: bool,
-    apps_at_start: Apps,
+    /// What was seen so far in it.
+    second_apps: Apps,
+    last_apps: Apps,
     is_dry: bool,
 }
 
 impl Tally {
+    /// `apps` is how many other apps are playing, or `None` for an input, where it does not
+    /// matter.
     pub fn new(rate: u32, now: Duration, apps: Option<&Result<usize, Failure>>) -> Self {
+        let apps = apps.map_or(Apps::DoesNotApply, Apps::from);
         Self {
             rate,
             frames: 0,
@@ -56,7 +71,8 @@ impl Tally {
             second_ends: now + SECOND,
             second_frames: 0,
             second_has_sound: false,
-            apps_at_start: apps_of(apps),
+            second_apps: apps,
+            last_apps: apps,
             is_dry: false,
         }
     }
@@ -73,6 +89,11 @@ impl Tally {
         std::mem::take(&mut self.is_dry)
     }
 
+    /// How many packets Windows has marked as coming after a break.
+    pub fn breaks(&self) -> u64 {
+        self.discontinuities
+    }
+
     pub fn frames(&self) -> u64 {
         self.frames
     }
@@ -81,14 +102,19 @@ impl Tally {
         now >= self.second_ends
     }
 
-    /// Ends a second. Returns true if it is the first without data.
-    pub fn end_second(&mut self, now: Duration, apps: Option<&Result<usize, Failure>>) -> bool {
-        let apps = apps_of(apps);
-        let kind = match (self.apps_at_start, apps) {
-            (start, end) if start == end => start,
+    /// Notes how many other apps are playing now.
+    pub fn apps(&mut self, apps: &Result<usize, Failure>) {
+        self.last_apps = apps.into();
+        self.second_apps = match (self.second_apps, self.last_apps) {
+            (all, now) if all == now => all,
             (Apps::Unknown, _) | (_, Apps::Unknown) => Apps::Unknown,
             _ => Apps::Changing,
         };
+    }
+
+    /// Ends a second. Returns true if it is the first without data.
+    pub fn end_second(&mut self, now: Duration) -> bool {
+        let kind = self.second_apps;
         let index = self.kinds.iter().position(|(k, _)| *k == kind);
         let index = index.unwrap_or_else(|| {
             self.kinds.push((kind, Seconds::default()));
@@ -107,7 +133,7 @@ impl Tally {
         self.second_ends = now + SECOND;
         self.second_frames = 0;
         self.second_has_sound = false;
-        self.apps_at_start = apps;
+        self.second_apps = self.last_apps;
         let was_dry = std::mem::replace(&mut self.is_dry, !has_data);
         self.is_dry && !was_dry
     }
@@ -121,7 +147,7 @@ impl Tally {
                 self.packets
             ),
             format!(
-                "  marked silent: {} packets; after a gap: {}; without a valid time: {}",
+                "  marked silent: {} packets; after a break: {}; without a valid time: {}",
                 self.silent, self.discontinuities, self.untimed
             ),
         ];
@@ -145,14 +171,5 @@ impl Tally {
             ));
         }
         lines
-    }
-}
-
-fn apps_of(apps: Option<&Result<usize, Failure>>) -> Apps {
-    match apps {
-        None => Apps::DoesNotApply,
-        Some(Err(_)) => Apps::Unknown,
-        Some(Ok(0)) => Apps::None,
-        Some(Ok(_)) => Apps::Some,
     }
 }

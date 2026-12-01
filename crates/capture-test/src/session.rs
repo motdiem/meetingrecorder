@@ -20,6 +20,9 @@ use crate::{
 const READ_EVERY: Duration = Duration::from_millis(20);
 const CLOCK_EVERY: Duration = Duration::from_secs(10);
 const CHECK_DEVICES_EVERY: Duration = Duration::from_secs(1);
+const COUNT_APPS_EVERY: Duration = Duration::from_millis(100);
+/// More breaks than this in one recording are counted, but have no line of their own.
+const BREAK_LINES: u64 = 100;
 /// A longer time between two reads is worth a line in the report.
 const LONG_PAUSE: Duration = Duration::from_millis(500);
 
@@ -36,18 +39,18 @@ pub fn run<A: Audio>(audio: &mut A, options: &Options, folder: &Path) -> io::Res
         options,
     };
     session.describe()?;
+    let mut last_read = session.audio.now();
     session.match_defaults()?;
     session.read_clocks()?;
-    let mut last_read = session.audio.now();
-    let mut next_check = last_read + CHECK_DEVICES_EVERY;
-    while session.audio.now() < options.length {
+    let mut next_check = session.audio.now() + CHECK_DEVICES_EVERY;
+    loop {
         session.audio.wait(READ_EVERY);
         let now = session.audio.now();
         let pause = now - last_read;
         if pause >= LONG_PAUSE {
             let ms = pause.as_millis();
             let text =
-                format_args!("this tool did not read for {ms} ms, so gaps here may be its own");
+                format_args!("this tool did not read for {ms} ms, so breaks here may be its own");
             session.report.event(now, text)?;
         }
         last_read = now;
@@ -55,6 +58,9 @@ pub fn run<A: Audio>(audio: &mut A, options: &Options, folder: &Path) -> io::Res
         session.end_seconds()?;
         session.read_clocks()?;
         let changed = session.report_changes()?;
+        if now >= options.length {
+            break;
+        }
         if options.follow && (changed || now >= next_check) {
             next_check = now + CHECK_DEVICES_EVERY;
             session.match_defaults()?;
@@ -94,9 +100,11 @@ struct Recording<S> {
     /// `None` once it cannot be written.
     wav: Option<Wav>,
     number: usize,
-    device_number: usize,
+    /// What the report calls the device.
+    device_label: String,
     opened: Duration,
     tally: Tally,
+    next_count: Duration,
     next_clock: Duration,
     clock_drift: Drift,
     packet_drift: Drift,
@@ -104,11 +112,6 @@ struct Recording<S> {
 }
 
 impl<S: Stream> Recording<S> {
-    /// `None` for an input: whether apps play matters only for an output.
-    fn apps(&mut self, direction: Direction) -> Option<Result<usize, Failure>> {
-        (direction == Direction::Output).then(|| self.stream.apps_playing())
-    }
-
     fn flush(&mut self, report: &mut Report, source: &str, now: Duration) -> io::Result<()> {
         match self.wav.as_mut().map(Wav::flush) {
             Some(Err(error)) => self.give_up_writing(report, source, now, &error),
@@ -130,6 +133,25 @@ impl<S: Stream> Recording<S> {
             "{source}: cannot write recording {number}, so only the report goes on: {kind}"
         );
         report.event(now, text)
+    }
+}
+
+/// What a source should be recorded from.
+enum Wanted {
+    Device(DeviceId),
+    /// Nothing, and why.
+    Nothing(&'static str),
+    /// Windows did not say, so whatever it is recorded from now.
+    Unknown(Option<DeviceId>, Failure),
+}
+
+impl Wanted {
+    fn device(&self) -> Option<&DeviceId> {
+        match self {
+            Self::Device(device) => Some(device),
+            Self::Nothing(_) => None,
+            Self::Unknown(device, _) => device.as_ref(),
+        }
     }
 }
 
@@ -213,36 +235,45 @@ impl<A: Audio> Session<'_, A> {
 
     /// Records each source from the device that is now its default.
     fn match_defaults(&mut self) -> io::Result<()> {
-        let mut wanted: Vec<Result<DeviceId, String>> = Vec::new();
+        let mut wanted: Vec<Wanted> = Vec::new();
         for source in &self.sources {
-            let device = match self.audio.default_device(source.direction, source.role) {
-                Ok(Some(device)) => Ok(device),
-                Ok(None) => Err("there is no such device".into()),
-                Err(failure) => Err(format!("cannot tell which device it is: {failure}")),
+            let open = source.open.as_ref().map(|open| &open.device);
+            let want = match self.audio.default_device(source.direction, source.role) {
+                Ok(Some(device)) => Wanted::Device(device),
+                Ok(None) => Wanted::Nothing("there is no such device"),
+                Err(failure) => Wanted::Unknown(open.cloned(), failure),
             };
-            wanted.push(match device {
-                Ok(device) if wanted.contains(&Ok(device.clone())) => {
-                    Err("same device as the default output".into())
-                }
-                device => device,
+            let taken = want
+                .device()
+                .is_some_and(|device| wanted.iter().any(|other| other.device() == Some(device)));
+            wanted.push(if taken {
+                Wanted::Nothing("same device as the default output")
+            } else {
+                want
             });
         }
         // Close first, so that no device is open twice when two outputs swap.
-        for (index, wanted) in wanted.iter().enumerate() {
+        for (index, want) in wanted.iter().enumerate() {
             let source = &self.sources[index];
             if let Some(open) = &source.open
-                && wanted.as_ref() != Ok(&open.device)
+                && want.device() != Some(&open.device)
             {
-                let text = format!("{}: leaving device {}", source.name, open.device_number);
+                let text = format!("{}: leaving {}", source.name, open.device_label);
                 self.report.event(self.audio.now(), text)?;
                 self.close(index)?;
             }
         }
-        for (index, wanted) in wanted.into_iter().enumerate() {
-            match wanted {
-                Ok(device) if self.sources[index].open.is_none() => self.open(index, device)?,
-                Ok(_) => {}
-                Err(obstacle) => self.report_obstacle(index, obstacle)?,
+        for (index, want) in wanted.into_iter().enumerate() {
+            match want {
+                Wanted::Device(device) if self.sources[index].open.is_none() => {
+                    self.open(index, device)?;
+                }
+                Wanted::Device(_) => self.sources[index].obstacle = None,
+                Wanted::Nothing(why) => self.report_obstacle(index, why.into())?,
+                Wanted::Unknown(_, failure) => {
+                    let obstacle = format!("cannot tell which device it is: {failure}");
+                    self.report_obstacle(index, obstacle)?;
+                }
             }
         }
         Ok(())
@@ -262,7 +293,7 @@ impl<A: Audio> Session<'_, A> {
     /// Reports what Windows announced. Returns whether there was anything.
     fn report_changes(&mut self) -> io::Result<bool> {
         let changes = self.audio.changes();
-        for change in &changes {
+        for (at, change) in &changes {
             let device = match change {
                 Change::Default { device, .. } => device.as_ref(),
                 Change::State { device, .. } | Change::Added(device) | Change::Removed(device) => {
@@ -272,10 +303,8 @@ impl<A: Audio> Session<'_, A> {
             if let Some(device) = device {
                 self.learn(device)?;
             }
-            let number = match device.and_then(|device| self.devices.number(device)) {
-                Some(number) => format!("device {number}"),
-                None => "an unknown device".into(),
-            };
+            let label = device.map(|device| self.devices.label(device));
+            let label = label.unwrap_or_default();
             let text = match change {
                 Change::Default {
                     direction,
@@ -284,23 +313,22 @@ impl<A: Audio> Session<'_, A> {
                 } => {
                     let default = default_name(*direction, *role);
                     match device {
-                        Some(_) => format!("the {default} is now {number}"),
+                        Some(_) => format!("the {default} is now {label}"),
                         None => format!("there is no {default} now"),
                     }
                 }
-                Change::State { state, .. } => format!("{number} is now {}", state_name(*state)),
-                Change::Added(_) => format!("{number} was added"),
-                Change::Removed(_) => format!("{number} was removed"),
+                Change::State { state, .. } => format!("{label} is now {}", state_name(*state)),
+                Change::Added(_) => format!("{label} was added"),
+                Change::Removed(_) => format!("{label} was removed"),
             };
-            let now = self.audio.now();
-            self.report.event(now, format_args!("Windows: {text}"))?;
+            self.report.event(*at, format_args!("Windows: {text}"))?;
         }
         Ok(!changes.is_empty())
     }
 
     /// Lists a device that has appeared since the start.
     fn learn(&mut self, device: &DeviceId) -> io::Result<()> {
-        if self.devices.number(device).is_some() {
+        if self.devices.knows(device) {
             return Ok(());
         }
         // If the devices cannot be listed, this one stays unknown.
@@ -316,7 +344,7 @@ impl<A: Audio> Session<'_, A> {
         self.learn(&device)?;
         let source = &mut self.sources[index];
         let name = source.name;
-        let number = self.devices.number(&device).unwrap_or_default();
+        let label = self.devices.label(&device);
         let settings = &self.options.settings;
         let opened = self
             .audio
@@ -325,7 +353,7 @@ impl<A: Audio> Session<'_, A> {
         let mut stream = match opened {
             Ok(stream) => stream,
             Err(failure) => {
-                let obstacle = format!("could not open device {number}: {failure}");
+                let obstacle = format!("could not open {label}: {failure}");
                 return self.report_obstacle(index, obstacle);
             }
         };
@@ -334,15 +362,17 @@ impl<A: Audio> Session<'_, A> {
         let recording = source.recordings;
         let format = stream.format();
         let file = format!("{}-{recording}.wav", name.replace(' ', "-"));
+        let wav = Wav::create(&self.folder.join(file), format.rate);
         let apps = (source.direction == Direction::Output).then(|| stream.apps_playing());
-        source.open = Some(Recording {
+        let open = source.open.insert(Recording {
             device,
             stream,
-            wav: Some(Wav::create(&self.folder.join(file), format.rate)?),
+            wav: None,
             number: recording,
-            device_number: number,
+            device_label: label,
             opened: now,
             tally: Tally::new(format.rate, now, apps.as_ref()),
+            next_count: now + COUNT_APPS_EVERY,
             next_clock: now,
             clock_drift: Drift::default(),
             packet_drift: Drift::default(),
@@ -351,14 +381,20 @@ impl<A: Audio> Session<'_, A> {
         self.report.event(
             now,
             format_args!(
-                "{name}: opened device {number} as recording {recording}: {} Hz, {} channels, {}-bit {}, buffer {} ms",
+                "{name}: opened {} as recording {recording}: {} Hz, {} channels, {}-bit {}, buffer {} ms",
+                open.device_label,
                 format.rate,
                 format.channels,
                 format.bits,
                 if format.float { "float" } else { "integer" },
                 u64::from(format.buffer_frames) * 1000 / u64::from(format.rate),
             ),
-        )
+        )?;
+        match wav {
+            Ok(wav) => open.wav = Some(wav),
+            Err(error) => open.give_up_writing(&mut self.report, name, now, &error)?,
+        }
+        Ok(())
     }
 
     fn read(&mut self) -> io::Result<()> {
@@ -368,10 +404,9 @@ impl<A: Audio> Session<'_, A> {
                     Ok(Some(packet)) => packet,
                     Ok(None) => break,
                     Err(failure) => {
-                        let source = &self.sources[index];
-                        let name = source.name;
-                        let device = source.open.as_ref().map_or(0, |open| open.device_number);
-                        let text = format_args!("{name}: lost device {device}: {failure}");
+                        let label = open.device_label.clone();
+                        let name = self.sources[index].name;
+                        let text = format!("{name}: lost {label}: {failure}");
                         self.report.event(self.audio.now(), text)?;
                         self.close(index)?;
                         break;
@@ -396,6 +431,16 @@ impl<A: Audio> Session<'_, A> {
         }
         open.last_packet = packet.reading.or(open.last_packet);
         let data_is_back = open.tally.packet(packet);
+        if packet.discontinuity && open.tally.breaks() <= BREAK_LINES {
+            let text = format_args!("{}: Windows marks a break in the sound", source.name);
+            self.report.event(now, text)?;
+            if open.tally.breaks() == BREAK_LINES {
+                let (name, number) = (source.name, open.number);
+                let text =
+                    format_args!("{name}: later breaks in recording {number} are only counted");
+                self.report.event(now, text)?;
+            }
+        }
         match source.last_data {
             Some((recording, last)) if recording != open.number => {
                 let gap = (now - last).as_secs_f64();
@@ -421,19 +466,23 @@ impl<A: Audio> Session<'_, A> {
             let Some(open) = &mut source.open else {
                 continue;
             };
-            if !open.tally.second_is_over(now) {
-                continue;
+            let second_is_over = open.tally.second_is_over(now);
+            let mut apps = None;
+            if source.direction == Direction::Output && (second_is_over || now >= open.next_count) {
+                open.next_count = now + COUNT_APPS_EVERY;
+                let count = open.stream.apps_playing();
+                if let Err(failure) = &count
+                    && !source.apps_failure_reported
+                {
+                    source.apps_failure_reported = true;
+                    let name = source.name;
+                    let text = format_args!("{name}: cannot count the apps playing: {failure}");
+                    self.report.event(now, text)?;
+                }
+                open.tally.apps(&count);
+                apps = Some(count);
             }
-            let apps = open.apps(source.direction);
-            if let Some(Err(failure)) = &apps
-                && !source.apps_failure_reported
-            {
-                source.apps_failure_reported = true;
-                let name = source.name;
-                let text = format_args!("{name}: cannot count the apps playing: {failure}");
-                self.report.event(now, text)?;
-            }
-            if open.tally.end_second(now, apps.as_ref()) {
+            if second_is_over && open.tally.end_second(now) {
                 let apps = match apps {
                     Some(Ok(apps)) => format!("; other apps playing: {apps}"),
                     _ => String::new(),
@@ -507,8 +556,8 @@ impl<A: Audio> Session<'_, A> {
         };
         open.flush(&mut self.report, source.name, self.audio.now())?;
         self.summary.push(format!(
-            "{}, recording {}, device {}",
-            source.name, open.number, open.device_number
+            "{}, recording {}, {}",
+            source.name, open.number, open.device_label
         ));
         let lasted = clock_time(self.audio.now() - open.opened);
         self.summary.extend(open.tally.describe(&lasted));

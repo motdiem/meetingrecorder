@@ -24,10 +24,16 @@ impl Devices {
         Ok(before)
     }
 
-    /// `None` if the device is not known.
-    pub fn number(&self, id: &DeviceId) -> Option<usize> {
-        let index = self.known.iter().position(|device| device.id == *id)?;
-        Some(index + 1)
+    pub fn knows(&self, id: &DeviceId) -> bool {
+        self.known.iter().any(|device| device.id == *id)
+    }
+
+    /// What the report calls a device.
+    pub fn label(&self, id: &DeviceId) -> String {
+        match self.known.iter().position(|device| device.id == *id) {
+            Some(index) => format!("device {}", index + 1),
+            None => "an unknown device".into(),
+        }
     }
 
     /// Describes the devices known after the first `skip`, with what each is the default for.

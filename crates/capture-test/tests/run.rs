@@ -39,6 +39,8 @@ struct SimDevice {
     flags: [bool; 3],
     /// How much faster than the PC's clock this device runs, in parts per million.
     ppm: f64,
+    /// How far its clock readings are off, in frames: every other one by this much.
+    jitter: u64,
     /// Why opening it fails, if it does.
     refuses: Option<Failure>,
     /// How long opening it takes.
@@ -52,7 +54,10 @@ struct World {
     now: Duration,
     devices: Vec<SimDevice>,
     defaults: HashMap<(Direction, Role), DeviceId>,
-    changes: Vec<Change>,
+    /// What Windows announces, and when.
+    changes: Vec<(Duration, Change)>,
+    /// Why Windows cannot name the default devices, if it cannot.
+    hides_defaults: Option<Failure>,
     opened: Vec<(DeviceId, Role, StreamSettings)>,
 }
 
@@ -78,6 +83,7 @@ impl World {
             hides_clock: false,
             flags: [false; 3],
             ppm: 0.0,
+            jitter: 0,
             refuses: None,
             open_takes: Duration::ZERO,
             generation: 0,
@@ -87,17 +93,21 @@ impl World {
     fn set_default(&mut self, direction: Direction, role: Role, id: &str) {
         let id = DeviceId(id.into());
         self.defaults.insert((direction, role), id.clone());
-        self.changes.push(Change::Default {
+        self.announce(Change::Default {
             direction,
             role,
             device: Some(id),
         });
     }
 
+    fn announce(&mut self, change: Change) {
+        self.changes.push((self.now, change));
+    }
+
     fn unplug(&mut self, id: &str) {
         self.device(id).generation += 1;
         self.device(id).refuses = Some(gone());
-        self.changes.push(Change::State {
+        self.announce(Change::State {
             device: DeviceId(id.into()),
             state: DeviceState::Unplugged,
         });
@@ -105,7 +115,7 @@ impl World {
 
     fn plug_in(&mut self, id: &str) {
         self.device(id).refuses = None;
-        self.changes.push(Change::State {
+        self.announce(Change::State {
             device: DeviceId(id.into()),
             state: DeviceState::Active,
         });
@@ -193,6 +203,9 @@ impl Audio for Sim {
         direction: Direction,
         role: Role,
     ) -> Result<Option<DeviceId>, Failure> {
+        if let Some(failure) = &self.world.borrow().hides_defaults {
+            return Err(failure.clone());
+        }
         Ok(self
             .world
             .borrow()
@@ -222,11 +235,14 @@ impl Audio for Sim {
             generation,
             read_until: world.now,
             position: 0.0,
+            clock_readings: 0,
         })
     }
 
-    fn changes(&mut self) -> Vec<Change> {
-        std::mem::take(&mut self.world.borrow_mut().changes)
+    fn changes(&mut self) -> Vec<(Duration, Change)> {
+        let mut world = self.world.borrow_mut();
+        let now = world.now;
+        world.changes.extract_if(.., |(at, _)| *at <= now).collect()
     }
 
     fn now(&self) -> Duration {
@@ -250,6 +266,7 @@ struct SimStream {
     read_until: Duration,
     /// In frames, with the fraction that has not filled a frame yet.
     position: f64,
+    clock_readings: usize,
 }
 
 impl SimStream {
@@ -329,7 +346,12 @@ impl Stream for SimStream {
                 message: "no clock".into(),
             });
         }
-        Ok(self.reading())
+        let mut reading = self.reading();
+        self.clock_readings += 1;
+        if self.clock_readings.is_multiple_of(2) {
+            reading.position += self.world.borrow_mut().device(&self.device.0).jitter;
+        }
+        Ok(reading)
     }
 
     fn apps_playing(&mut self) -> Result<usize, Failure> {
@@ -393,7 +415,8 @@ impl Outcome {
         let wrong = samples.iter().position(|s| s.abs_diff(value) > 1);
         assert_eq!(wrong, None, "{name} has another value");
         let length = samples.len() as f64 / f64::from(RATE);
-        assert!((length - seconds).abs() < 0.1, "{name} lasts {length} s");
+        // A read takes 20 ms of sound.
+        assert!((length - seconds).abs() < 0.021, "{name} lasts {length} s");
     }
 
     #[track_caller]
@@ -573,7 +596,7 @@ fn the_report_says_that_no_data_arrives_while_nothing_plays() {
     outcome.assert_says(
         "default output, recording 1, device 2\n\
          \x20 lasted 0:00:20.000, with 15.0 s of sound in 750 packets\n\
-         \x20 marked silent: 0 packets; after a gap: 0; without a valid time: 0\n\
+         \x20 marked silent: 0 packets; after a break: 0; without a valid time: 0\n\
          \x20 no other app playing: 4 s, with 0.0 s of sound; 0 s with sound, 0 s with only zeros, 4 s with no data\n\
          \x20 another app playing: 14 s, with 14.0 s of sound; 14 s with sound, 0 s with only zeros, 0 s with no data\n\
          \x20 an app starting or stopping: 2 s, with 1.0 s of sound; 2 s with sound, 0 s with only zeros, 0 s with no data\n",
@@ -599,7 +622,7 @@ fn the_report_tells_zeros_from_no_data_while_nothing_plays() {
     outcome.assert_says(
         "microphone, recording 1, device 1\n\
          \x20 lasted 0:00:05.000, with 5.0 s of sound in 250 packets\n\
-         \x20 marked silent: 0 packets; after a gap: 0; without a valid time: 0\n\
+         \x20 marked silent: 0 packets; after a break: 0; without a valid time: 0\n\
          \x20 in all: 5 s, with 5.0 s of sound; 0 s with sound, 5 s with only zeros, 0 s with no data\n",
     );
     outcome.assert_does_not_say("no data for 1 s;");
@@ -610,15 +633,15 @@ fn the_report_counts_what_windows_flags() {
     for (flags, counts) in [
         (
             [true, false, false],
-            "250 packets; after a gap: 0; without a valid time: 0",
+            "250 packets; after a break: 0; without a valid time: 0",
         ),
         (
             [false, true, false],
-            "0 packets; after a gap: 250; without a valid time: 0",
+            "0 packets; after a break: 250; without a valid time: 0",
         ),
         (
             [false, false, true],
-            "0 packets; after a gap: 0; without a valid time: 250",
+            "0 packets; after a break: 0; without a valid time: 250",
         ),
     ] {
         let mut sim = Sim::new();
@@ -648,7 +671,7 @@ fn number_before(report: &str, heading: &str, start: &str, unit: &str) -> f64 {
         .find(|line| line.starts_with(start))
         .unwrap_or_else(|| panic!("no {start:?} in:\n{section}"));
     let before = &line[..line.find(unit).unwrap()];
-    before.rsplit(' ').next().unwrap().parse().unwrap()
+    before.rsplit([' ', '(']).next().unwrap().parse().unwrap()
 }
 
 #[test]
@@ -737,7 +760,7 @@ fn following(seconds: u64) -> Options {
 fn every_device_change_is_reported_with_its_time() {
     let mut sim = Sim::with_headset();
     sim.at(2.0, |world| {
-        world.changes.extend([
+        for change in [
             Change::State {
                 device: DeviceId("headset".into()),
                 state: DeviceState::Unplugged,
@@ -752,11 +775,13 @@ fn every_device_change_is_reported_with_its_time() {
                 device: DeviceId("who".into()),
                 state: DeviceState::Active,
             },
-        ]);
+        ] {
+            world.announce(change);
+        }
     });
     sim.at(3.0, |world| {
         world.add("usb", "USB microphone", Direction::Input, Sound::Zeros);
-        world.changes.push(Change::Added(DeviceId("usb".into())));
+        world.announce(Change::Added(DeviceId("usb".into())));
         world.set_default(Direction::Input, Role::Default, "usb");
     });
 
@@ -919,6 +944,8 @@ fn following_notices_a_change_that_windows_does_not_announce() {
     // The tool checks at least every second.
     let seconds = outcome.samples("default-output-2.wav").len() as f64 / f64::from(RATE);
     assert!((2.9..=4.0).contains(&seconds), "{seconds} s");
+    outcome.assert_steady("default-output-2.wav", 9830, seconds);
+    outcome.assert_steady("default-output-1.wav", 6553, 6.0 - seconds);
 }
 
 #[test]
@@ -952,7 +979,7 @@ fn a_pause_of_the_tool_itself_is_reported() {
     let outcome = record(sim, &following(6));
 
     outcome.assert_says(
-        "+0:00:04.520 this tool did not read for 2520 ms, so gaps here may be its own\n",
+        "+0:00:04.520 this tool did not read for 2520 ms, so breaks here may be its own\n",
     );
     assert_eq!(outcome.report.matches("did not read").count(), 1);
 }
@@ -999,8 +1026,228 @@ fn a_run_that_is_cut_short_leaves_its_report_and_all_but_10_seconds() {
     };
     cut.assert_says("+0:00:10.000 microphone, recording 1: clock ");
     // The header counts the sound up to the last time it was brought up to date.
-    let bytes = fs::read(cut.folder.join("microphone-1.wav")).unwrap();
+    let path = cut.folder.join("microphone-1.wav");
+    let mut bytes = fs::read(&path).unwrap();
     let declared = u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
-    assert!(declared >= 10 * 96_000, "{declared} bytes");
-    assert!(bytes.len() >= 44 + declared, "{} bytes", bytes.len());
+    bytes.truncate(44 + declared);
+    fs::write(path, bytes).unwrap();
+    cut.assert_steady("microphone-1.wav", 3276, 10.0);
+}
+
+#[test]
+fn a_change_announced_during_a_pause_keeps_its_own_time() {
+    let mut sim = Sim::new();
+    sim.add(
+        "slow",
+        "Slow headset",
+        Direction::Output,
+        Sound::Steady(0.3),
+    );
+    sim.set("slow", |d| d.open_takes = Duration::from_millis(2500));
+    sim.at(2.0, |world| {
+        world.set_default(Direction::Output, Role::Default, "slow");
+        let state = Change::State {
+            device: DeviceId("mic".into()),
+            state: DeviceState::Active,
+        };
+        world.changes.push((Duration::from_secs(3), state));
+    });
+
+    let outcome = record(sim, &following(6));
+
+    outcome.assert_says("+0:00:03.000 Windows: device 1 is now active\n");
+}
+
+#[test]
+fn a_pause_at_the_start_is_reported() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| d.open_takes = Duration::from_millis(2500));
+
+    let outcome = record(sim, &options(6));
+
+    outcome.assert_says("+0:00:02.520 this tool did not read for 2520 ms");
+    assert_eq!(outcome.report.matches("did not read").count(), 1);
+}
+
+#[test]
+fn a_pause_that_outlasts_the_run_is_reported_and_its_sound_kept() {
+    let mut sim = Sim::new();
+    sim.add(
+        "slow",
+        "Slow headset",
+        Direction::Output,
+        Sound::Steady(0.3),
+    );
+    sim.set("slow", |d| d.open_takes = Duration::from_millis(1500));
+    sim.at(2.0, |world| {
+        world.set_default(Direction::Output, Role::Default, "slow");
+    });
+
+    let outcome = record(sim, &following(3));
+
+    outcome.assert_says("+0:00:03.520 this tool did not read for 1520 ms");
+    outcome.assert_steady("microphone-1.wav", 3276, 3.52);
+}
+
+#[test]
+fn each_break_that_windows_marks_is_reported_with_its_time() {
+    let mut sim = Sim::new();
+    sim.at(2.0, |world| world.device("mic").flags[1] = true);
+    sim.at(2.02, |world| world.device("mic").flags[1] = false);
+
+    let outcome = record(sim, &options(5));
+
+    outcome.assert_says("+0:00:02.000 microphone: Windows marks a break in the sound\n");
+    assert_eq!(outcome.report.matches("marks a break").count(), 1);
+}
+
+#[test]
+fn many_breaks_do_not_flood_the_report() {
+    let mut sim = Sim::new();
+    sim.set("mic", |d| d.flags[1] = true);
+
+    let outcome = record(sim, &options(5));
+
+    assert_eq!(outcome.report.matches("marks a break").count(), 100);
+    let last = "microphone: later breaks in recording 1 are only counted\n";
+    assert_eq!(outcome.report.matches(last).count(), 1);
+}
+
+#[test]
+fn an_app_that_plays_within_one_second_does_not_count_as_nothing_playing() {
+    let mut sim = Sim::new();
+    sim.set("speakers", |d| {
+        d.sound = Sound::Nothing;
+        d.apps = 0;
+    });
+    sim.at(2.3, |world| {
+        world.device("speakers").sound = Sound::Steady(0.2);
+        world.device("speakers").apps = 1;
+    });
+    sim.at(2.7, |world| {
+        world.device("speakers").sound = Sound::Nothing;
+        world.device("speakers").apps = 0;
+    });
+
+    let outcome = record(sim, &options(5));
+
+    outcome.assert_says(
+        "  no other app playing: 4 s, with 0.0 s of sound; 0 s with sound, 0 s with only zeros, 4 s with no data\n",
+    );
+    outcome.assert_says(
+        "  an app starting or stopping: 1 s, with 0.4 s of sound; 1 s with sound, 0 s with only zeros, 0 s with no data\n",
+    );
+}
+
+#[test]
+fn a_jittery_clock_is_still_steady() {
+    let mut sim = Sim::new();
+    // 20 ms.
+    sim.set("mic", |d| d.jitter = 960);
+
+    let outcome = record(sim, &options(60));
+
+    let heading = "microphone, recording 1, device 1";
+    let start = "  clock against the PC's";
+    let steady = number_before(&outcome.report, heading, start, " of 6 intervals");
+    assert!((steady - 6.0).abs() < 0.1, "{steady} steady intervals");
+}
+
+#[test]
+fn a_recording_goes_on_while_windows_cannot_name_the_default() {
+    let mut sim = Sim::with_headset();
+    sim.at(2.0, |world| world.hides_defaults = Some(gone()));
+    sim.at(4.0, |world| world.hides_defaults = None);
+
+    let outcome = record(sim, &following(6));
+
+    assert_eq!(outcome.recordings().len(), 3);
+    outcome.assert_steady("microphone-1.wav", 3276, 6.0);
+    outcome.assert_steady("default-output-1.wav", 6553, 6.0);
+    outcome.assert_steady("communications-output-1.wav", 9830, 6.0);
+    outcome.assert_says(
+        "microphone: cannot tell which device it is: the device is gone (0x88890004)\n",
+    );
+}
+
+#[test]
+fn a_recording_that_cannot_be_created_does_not_end_the_run() {
+    let folder = temp_folder();
+    let in_the_way = folder.join("default-output-2.wav");
+    let mut sim = Sim::new();
+    sim.add("headset", "Headset", Direction::Output, Sound::Steady(0.3));
+    sim.at(2.0, move |world| {
+        fs::write(in_the_way, "older").unwrap();
+        world.set_default(Direction::Output, Role::Default, "headset");
+    });
+
+    run(&mut sim, &following(5), &folder).unwrap();
+
+    let outcome = Outcome {
+        report: fs::read_to_string(folder.join("report.txt")).unwrap(),
+        folder,
+    };
+    outcome.assert_says("default output: cannot write recording 2, so only the report goes on: ");
+    outcome.assert_says("default output, recording 2, device 3\n  lasted 0:00:03.000");
+    outcome.assert_steady("default-output-1.wav", 6553, 2.0);
+    outcome.assert_steady("microphone-1.wav", 3276, 5.0);
+    let left = fs::read_to_string(outcome.folder.join("default-output-2.wav")).unwrap();
+    assert_eq!(left, "older");
+}
+
+#[test]
+fn the_whole_report_of_a_short_run() {
+    let mut sim = Sim::new();
+    sim.at(1.0, |world| world.unplug("mic"));
+
+    let outcome = record(sim, &options(2));
+
+    let first_line = format!(
+        "Meeting Recorder capture test {}, {}\n",
+        env!("CARGO_PKG_VERSION"),
+        env::consts::ARCH
+    );
+    assert_eq!(
+        outcome.report,
+        first_line
+            + "
+Stream settings
+share mode: shared
+outputs: captured by loopback
+reading: by timer, every 20 ms
+buffer asked for: 2000 ms
+category: not set
+processing: default
+devices found by: role
+microphone: default input
+recorded: microphone, outputs
+follow default devices: no
+
+Devices
+device 1: Desk microphone, input, active, default input, communications input
+device 2: Speakers, output, active, default output, communications output
+
+Recording
++0:00:00.000 microphone: opened device 1 as recording 1: 48000 Hz, 2 channels, 32-bit float, buffer 2000 ms
++0:00:00.000 default output: opened device 2 as recording 1: 48000 Hz, 2 channels, 32-bit float, buffer 2000 ms
++0:00:00.000 communications output: same device as the default output
++0:00:00.000 microphone, recording 1: clock position=0 frequency=48000 pc-time=864000000000; frames received=0; last packet unknown
++0:00:00.000 default output, recording 1: clock position=0 frequency=48000 pc-time=864000000000; frames received=0; last packet unknown
++0:00:01.000 microphone: lost device 1: the device is gone (0x88890004)
++0:00:01.000 Windows: device 1 is now unplugged
+
+Summary
+microphone, recording 1, device 1
+  lasted 0:00:01.000, with 1.0 s of sound in 49 packets
+  marked silent: 0 packets; after a break: 0; without a valid time: 0
+  clock against the PC's: too few to tell
+  packet times against the PC's: too few to tell
+default output, recording 1, device 2
+  lasted 0:00:02.000, with 2.0 s of sound in 100 packets
+  marked silent: 0 packets; after a break: 0; without a valid time: 0
+  another app playing: 2 s, with 2.0 s of sound; 2 s with sound, 0 s with only zeros, 0 s with no data
+  clock against the PC's: too few to tell
+  packet times against the PC's: too few to tell
+"
+    );
 }

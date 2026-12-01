@@ -104,7 +104,8 @@ pub struct Packet {
     pub samples: Vec<f32>,
     /// Windows says to treat the packet as silence, so the samples are zeros.
     pub silent: bool,
-    /// Windows says that sound is missing before this packet.
+    /// Windows says that this packet does not follow the one before it. Sound is missing, or
+    /// the stream has just started or resumed.
     pub discontinuity: bool,
     /// Where the first frame is in the stream, and when it was captured. `None` when Windows
     /// marks it as wrong.
