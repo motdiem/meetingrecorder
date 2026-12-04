@@ -1,7 +1,7 @@
 //! The generated recording: a tone whose pitch changes every 100 ms, so that sound that is
 //! missing, repeated or moved shows.
 
-use std::f64::consts::TAU;
+use std::{f64::consts::TAU, time::Duration};
 
 /// Samples per second.
 pub const RATE: u32 = 48_000;
@@ -12,6 +12,11 @@ const SEGMENT: u64 = 4_800;
 /// The fade in at the start, 50 ms, because AAC encoders reproduce a quicker edge less
 /// exactly.
 const FADE: u64 = 2_400;
+
+/// How many samples play in `time`.
+pub fn samples_in(time: Duration) -> u64 {
+    time.as_secs() * u64::from(RATE) + u64::from(time.subsec_micros()) * u64::from(RATE) / 1_000_000
+}
 
 /// `count` samples from sample `start` on.
 pub fn samples(start: u64, count: usize) -> Vec<i16> {

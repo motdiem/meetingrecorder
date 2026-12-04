@@ -8,7 +8,13 @@ pub mod fmp4;
 pub mod framed;
 pub mod m4a;
 pub mod measure;
+mod method;
+mod options;
+pub mod progress;
+pub mod report;
 pub mod sound;
 
 pub use aac::Aac;
 pub use decode::{Decoded, decode};
+pub use method::Method;
+pub use options::{Command, USAGE, stops};

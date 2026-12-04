@@ -89,6 +89,12 @@ jobs:
           path: ${{ env.RELEASE }}/capture-test.exe
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crash-test-${{ matrix.arch }}
+          path: ${{ env.RELEASE }}/crash-test.exe
+          if-no-files-found: error
+
       - name: Test
         run: cargo test --locked --target ${{ matrix.target }}
 
@@ -103,6 +109,15 @@ jobs:
           & "$env:RELEASE/capture-test.exe" 5s --follow --out "$env:RUNNER_TEMP/capture-test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -Quiet '^Summary$' "$env:RUNNER_TEMP/capture-test/report.txt")) { throw 'The report has no summary' }
+
+      - name: Run crash-test
+        run: |
+          $out = "$env:RUNNER_TEMP/crash-test"
+          & "$env:RELEASE/crash-test.exe" 2m --out $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content "$out/report.txt"
+          "### crash-test, ${{ matrix.arch }}", '', '```', $report, '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($report -notcontains 'The most lost, in seconds') { throw 'The report has no summary' }
 
       - name: Check capture-test's options
         # A length that should be refused would otherwise run for hours.
