@@ -71,7 +71,7 @@ How often to flush is the trade. In a power cut, the loss is up to the time sinc
 
 `own-frames`, flushed every second. It loses as little as `adts`, and much less than `fragmented-mp4`. Its checksum stops the recovery at the first frame that the disk did not keep whole, where `adts` relies on the next header to start, and cannot tell sound from zeros, or other leftover data, that fill a frame. And the recorder decides when each frame reaches the file, where with `adts` the sink writer does.
 
-The cost is a format of its own, which nothing plays until it is recovered into an `.m4a`. `adts` is the alternative if a file that plays as it is matters more.
+The cost is a format of its own, which nothing plays until it is recovered into an `.m4a`. The app will write its recordings this way: [ADR 0005](adr/0005-own-frames-while-recording.md) records the decision.
 
 ## What it cannot show
 
