@@ -1,0 +1,17 @@
+[package]
+name = "crash-test"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Reads the recovered files, as a decoder unrelated to Windows would.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4"] }
+
+[target.'cfg(windows)'.dependencies]
+engine = { path = "../engine" }
+
+[lints]
+workspace = true

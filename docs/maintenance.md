@@ -9,7 +9,7 @@
 | x64 | `windows-2025` | Windows Server 2025 |
 | ARM64 | `windows-11-arm` | Windows 11 |
 
-Each of these checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It runs `capture-test` with each option, and checks that the report states the settings that the option should give, and that wrong command lines are refused. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
+Each of these checks formatting and lints, builds the release exes, reports their sizes in the run summary, keeps each as an artifact, runs the tests, and runs the exes. It runs [`crash-test`](crash-test.md) for two minutes, puts its report in the run summary, and fails if a copy failed to write or the last did not finish. It runs `capture-test` with each option, and checks that the report states the settings that the option should give, and that wrong command lines are refused. It also fails if an exe needs a Microsoft C or C++ runtime DLL, because each must carry its own (see [ADR 0004](adr/0004-one-portable-unsigned-exe.md)); the runners have those DLLs, so running the exes there would not show it.
 
 Any rustc or clippy warning fails the run, and so do Cargo's lints and unused manifest keys. The clippy lints are set in `Cargo.toml`.
 
@@ -21,13 +21,13 @@ The Rust version is `RUST_TOOLCHAIN` in the workflow. Actions are pinned to a co
 
 ## Mutation tests
 
-The `mutants` job runs on `ubuntu-24.04` for every branch but `main`. [cargo-mutants](https://mutants.rs) makes one small change at a time to the lines of `crates/capture-test` that the branch changes against where it left `main`, such as `<` into `<=`, and runs that crate's tests. The job fails if they pass, and lists those changes, the survivors, in the run summary. A change that keeps the tests from ending counts as noticed.
+The `mutants` job runs on `ubuntu-24.04` for every branch but `main`. [cargo-mutants](https://mutants.rs) makes one small change at a time to the lines of `crates/capture-test` and `crates/crash-test` that the branch changes against where it left `main`, such as `<` into `<=`, and runs that crate's tests. The job fails if they pass, and lists those changes, the survivors, in the run summary. A change that keeps the tests from ending counts as noticed.
 
 For each survivor, strengthen a test, or exclude it in [`.cargo/mutants.toml`](../.cargo/mutants.toml) and say why there. Do not set `CARGO_BUILD_WARNINGS=deny` as the other jobs do: many changes leave something unused, and would count as not building instead of surviving. To run the same on a branch:
 
 ```
 git diff origin/main...HEAD > target/branch.diff
-cargo mutants --package capture-test --in-diff target/branch.diff
+cargo mutants --package capture-test --package crash-test --in-diff target/branch.diff
 ```
 
 A run that passes does not show that the tests are complete. The tool:
@@ -36,9 +36,9 @@ A run that passes does not show that the tests are complete. The tool:
 - does not move every boundary: `<` becomes `<=`, but `<=` does not become `<`.
 - removes no single statement, only whole function bodies, and match arms where another arm covers everything.
 - looks only at changed lines of the code. A branch that changes only tests, or weakens the test of code it leaves alone, passes unchecked.
-- leaves out code for Windows (`pc.rs` and `main.rs`), and the engine.
+- leaves out code for Windows (`capture-test`'s `pc.rs` and `main.rs`, and `crash-test`'s `writer.rs`), `crash-test`'s `main.rs` and `trials.rs`, which start and kill writers, and the engine.
 
-The tool's version and its archive's SHA-256 are in the workflow. With all of `capture-test` changed, 271 mutants, the job takes about 4 minutes.
+The tool's version and its archive's SHA-256 are in the workflow. With all of `capture-test` changed, 271 mutants, the job takes about 4 minutes. All of `crash-test`, 443 mutants, took 13 minutes on 2026-12-04, within the job's 30-minute limit.
 
 ## The encoder on the runners
 

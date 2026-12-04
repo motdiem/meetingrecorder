@@ -5,15 +5,27 @@ exclude_globs = [
     # Built only on Windows, where it needs audio devices. The tests simulate both.
     "crates/capture-test/src/pc.rs",
     "crates/capture-test/src/main.rs",
+    # Start, kill and wait for writing copies of the tool, which need Windows to write. CI runs
+    # the tool on Windows instead.
+    "crates/crash-test/src/main.rs",
+    "crates/crash-test/src/trials.rs",
+    "crates/crash-test/src/writer.rs",
 ]
 
 exclude_re = [
     # Same behaviour: no interval is exactly at the limit. Its share is `x - 1.0`, a multiple of
     # 2^-53 for any `x` near 1, and `STEADY` is not.
     'src/drift\.rs:.* replace < with <= in Drift::add',
+    # Same behaviour in practice: the error of a block would have to be exactly the limit, and
+    # one f32 step of the decoded samples moves it by billions of f64 steps. The tests check
+    # each side.
+    'src/measure\.rs:.* replace < with <= in compare',
     # Harmless: the devices would be read again needlessly. One that is known is not described
     # again, so at most the report would also list one that Windows has not announced.
     'src/devices\.rs:.* replace Devices::knows -> bool with false',
     # Runs only when the disk fails after the file was created, which the tests cannot cause.
     'src/session\.rs:.* delete match arm Some\(Err\(error\)\) in Recording<S>::flush',
+    # Same behaviour: the fields that are joined do not share a bit, so `|` and `^` agree.
+    'src/adts\.rs:.* replace \| with \^ in Header::read',
+    'src/fmp4\.rs:.* replace \| with \^ in descriptor',
 ]
