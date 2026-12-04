@@ -49,21 +49,19 @@ fn decode_into(file: Vec<u8>, samples: &mut Vec<f32>) -> Result<(), String> {
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|error| format!("cannot be decoded: {error}"))?;
     let mut frame: Vec<f32> = Vec::new();
-    let mut packets = 0;
     while let Some(packet) = format
         .next_packet()
-        .map_err(|error| format!("cannot be read after {packets} packets: {error}"))?
+        .map_err(|error| format!("cannot be read to the end: {error}"))?
     {
         if packet.track_id != id {
             continue;
         }
         let audio = decoder
             .decode(&packet)
-            .map_err(|error| format!("packet {packets} does not decode: {error}"))?;
+            .map_err(|error| format!("does not decode to the end: {error}"))?;
         let channels = audio.spec().channels().count();
         audio.copy_to_vec_interleaved(&mut frame);
         samples.extend(frame.iter().step_by(channels.max(1)));
-        packets += 1;
     }
     Ok(())
 }

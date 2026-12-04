@@ -94,3 +94,12 @@ fn a_damaged_frame_ends_the_recording() {
         );
     }
 }
+
+#[test]
+fn an_empty_frame_is_refused() {
+    let mut file = Vec::new();
+    let mut writer = framed::Writer::new(&mut file, &CONFIG).unwrap();
+    assert!(writer.frame(&[]).is_err());
+    writer.frame(&[7]).unwrap();
+    assert_eq!(framed::recover(&file), Some(aac(&[&[7]])));
+}

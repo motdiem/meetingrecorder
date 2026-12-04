@@ -103,8 +103,8 @@ pub fn write(settings: &Settings, trials: &[Trial]) -> String {
                     let flushes = match run.progress.flushes {
                         0 => "It was never flushed.".into(),
                         times => format!(
-                            "It was flushed {times} times, at most in {} ms.",
-                            run.progress.longest_flush.as_millis()
+                            "It was flushed {times} times, at most in {:.1} ms.",
+                            run.progress.longest_flush.as_secs_f64() * 1_000.0
                         ),
                     };
                     line(format_args!(

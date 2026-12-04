@@ -55,7 +55,7 @@ fn the_report_has_each_run_then_the_most_each_method_lost() {
                     killed_at: None,
                     progress: Progress {
                         finished: true,
-                        longest_flush: 31 * MS,
+                        longest_flush: Duration::from_micros(31_440),
                         ..progress(960_000, Some((960_000, 240_000)), 20)
                     },
                     file_bytes: 240_500,
@@ -76,7 +76,9 @@ fn the_report_has_each_run_then_the_most_each_method_lost() {
                         unmatched: 0,
                         problem: Some("does not open: no format".into()),
                     },
-                    power_cut: Some([outcome(0, 0), outcome(0, 0)]),
+                    // More kept than written: the writer was killed between writing and saying
+                    // so. Once by less than half a millisecond.
+                    power_cut: Some([outcome(400_810, 0), outcome(401_280, 0)]),
                 },
                 Run {
                     killed_at: None,
@@ -84,7 +86,7 @@ fn the_report_has_each_run_then_the_most_each_method_lost() {
                         failure: Some("Windows said no.".into()),
                         ..progress(480, None, 0)
                     },
-                    file_bytes: 0,
+                    file_bytes: 2_400_000,
                     recovered: outcome(0, 0),
                     power_cut: None,
                 },
@@ -106,23 +108,23 @@ own-frames
     Power cut, end zeroed: kept 3.960 s, lost 0.130 s, then 0.023 s
   Finished, with 20.000 s written
     Kept 19.970 s, lost 0.030 s, then 0.029 s
-  The finished file has 12,025 bytes a second. It was flushed 20 times, at most in 31 ms.
+  The finished file has 12,025 bytes a second. It was flushed 20 times, at most in 31.4 ms.
 
 mp4
 
   Killed at 0:08.350, with 8.350 s written and nothing flushed
     Killed: kept 0.000 s, lost 8.350 s, then 0.000 s. The file does not open: no format
-    Power cut, end cut off: kept 0.000 s, lost 8.350 s, then 0.000 s
-    Power cut, end zeroed: kept 0.000 s, lost 8.350 s, then 0.000 s
+    Power cut, end cut off: kept 8.350 s, lost 0.000 s, then 0.000 s
+    Power cut, end zeroed: kept 8.360 s, lost -0.010 s, then 0.000 s
   Finished, with 0.010 s written. Writing failed: Windows said no.
     Kept 0.000 s, lost 0.010 s, then 0.000 s
-  The finished file has 0 bytes a second. It was never flushed.
+  The finished file has 120,000 bytes a second. It was never flushed.
 
 The most lost, in seconds
 
 Method             Killed   Power cut   Finished
 own-frames          0.040       0.130      0.030
-mp4                 8.350       8.350      0.010
+mp4                 8.350       0.000      0.010
 ";
     assert_eq!(report::write(&settings, &trials), expected);
 }

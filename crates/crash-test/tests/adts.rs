@@ -114,3 +114,47 @@ fn a_frame_unlike_the_first_ends_the_recording() {
 
     assert_eq!(adts::recover(&file), None);
 }
+
+#[test]
+fn a_header_needs_a_known_rate_a_channel_count_and_some_sound() {
+    let mut file = file(&FRAMES, false);
+    let header = |file: &[u8]| adts::recover(file).map(|aac| aac.config);
+    // The last of the 13 rates, 7.35 kHz, and the three after it, which mean nothing or are
+    // given elsewhere.
+    for (index, valid) in [(12, true), (13, false), (14, false), (15, false)] {
+        let mut changed = file.clone();
+        changed[2] = changed[2] & !0x3C | index << 2;
+        assert_eq!(header(&changed).is_some(), valid, "rate {index}");
+    }
+    // Channels 0 means that a program config element says how many, which this does not read.
+    for (channels, valid) in [(0, false), (1, true), (7, true)] {
+        let mut changed = file.clone();
+        changed[3] = changed[3] & 0x3F | (channels & 3) << 6;
+        changed[2] = changed[2] & !1 | channels >> 2;
+        assert_eq!(header(&changed).is_some(), valid, "channels {channels}");
+    }
+    // A frame with no sound, only its header: a length of 7, then 8. The length's lowest three
+    // bits are the top of byte 5, and the eight above them are byte 4.
+    file[4] = 0;
+    file[5] = file[5] & 0x1F | 7 << 5;
+    assert_eq!(header(&file), None);
+    file[4] = 1;
+    file[5] &= 0x1F;
+    assert!(header(&file).is_some());
+}
+
+#[test]
+fn what_follows_a_frame_must_start_as_a_header() {
+    let mut file = file(&FRAMES[..1], false);
+    for (after, kept) in [([0xFF, 0xF1], 1), ([0xFF, 0x0F], 0), ([0x0F, 0xF1], 0)] {
+        let mut followed = file.clone();
+        followed.extend(after);
+        assert_eq!(
+            adts::recover(&followed),
+            Some(aac(&FRAMES[..kept])),
+            "{after:x?}"
+        );
+    }
+    file.push(0xFE);
+    assert_eq!(adts::recover(&file), Some(aac(&[])));
+}

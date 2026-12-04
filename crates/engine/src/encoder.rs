@@ -3,7 +3,10 @@ mod frames;
 use std::path::Path;
 
 use windows::{
-    Win32::{Media::MediaFoundation::*, System::Com::*},
+    Win32::{
+        Media::MediaFoundation::*, Storage::FileSystem::FILE_ATTRIBUTE_NORMAL, System::Com::*,
+        UI::Shell::SHCreateStreamOnFileEx,
+    },
     core::HSTRING,
 };
 
@@ -57,12 +60,15 @@ impl Encoder {
         // SAFETY: COM and Media Foundation are running on this thread, held by `session`, and
         // every argument is a live object or a string that outlives the call.
         unsafe {
-            let file = MFCreateFile(
-                MF_ACCESSMODE_READWRITE,
-                MF_OPENMODE_DELETE_IF_EXIST,
-                MF_FILEFLAGS_ALLOW_WRITE_SHARING,
+            // Media Foundation's own file does not let another handle write, even when asked to.
+            let file = SHCreateStreamOnFileEx(
                 &path,
+                (STGM_READWRITE | STGM_CREATE | STGM_SHARE_DENY_NONE).0,
+                FILE_ATTRIBUTE_NORMAL.0,
+                true,
+                None,
             )?;
+            let file = MFCreateMFByteStreamOnStream(&file)?;
             let writer = MFCreateSinkWriterFromURL(&path, &file, &attributes(container)?)?;
             let stream = writer.AddStream(&aac_type()?)?;
             writer.SetInputMediaType(stream, &pcm_type()?, None)?;

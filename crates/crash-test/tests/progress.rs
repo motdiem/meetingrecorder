@@ -67,6 +67,8 @@ fn a_line_cut_short_by_the_kill_is_left_out() {
 fn an_end_and_a_failure_are_kept() {
     let progress = Progress::read("wrote 480\nfinished\n");
     assert!(progress.finished);
+    let progress = Progress::read("wrote 480\nfinished 5\n");
+    assert!(!progress.finished);
     let progress = Progress::read("wrote 480\nfailed It broke: twice.\n");
     assert_eq!(progress.failure.as_deref(), Some("It broke: twice."));
     assert!(!progress.finished);

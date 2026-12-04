@@ -1,5 +1,7 @@
 //! Generates the recording, and measures how much of it a decoded file holds.
 
+use std::time::Duration;
+
 use crash_test::{measure, sound};
 
 const SEGMENT: usize = 4_800;
@@ -45,6 +47,21 @@ fn the_sound_fades_in_over_50_ms_then_stays_as_loud() {
     }
     let steepest = sound.windows(2).map(|w| (w[1] - w[0]).abs()).max().unwrap();
     assert!(steepest < 3_000, "{steepest}");
+}
+
+#[test]
+fn a_time_is_so_many_samples() {
+    for (micros, samples) in [
+        (1_000_000, 48_000),
+        (1_500_000, 72_000),
+        (2_000_021, 96_001),
+    ] {
+        assert_eq!(
+            sound::samples_in(Duration::from_micros(micros)),
+            samples,
+            "{micros} µs"
+        );
+    }
 }
 
 #[test]
@@ -95,8 +112,15 @@ fn a_gap_ends_what_is_kept() {
 }
 
 #[test]
+fn the_shortest_sound_that_can_be_found_is_200_ms() {
+    // The delay is found from 100 ms to 200 ms.
+    let found = measure::compare(&decoded(0, 9_600));
+    assert_eq!((found.kept, found.unmatched), (9_600, 0));
+}
+
+#[test]
 fn too_little_sound_to_find_counts_as_none() {
-    for length in [0, 100, 9_000] {
+    for length in [0, 100, 9_599] {
         let found = measure::compare(&decoded(0, length));
         assert_eq!(
             (found.kept, found.unmatched),

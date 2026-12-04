@@ -21,4 +21,7 @@ exclude_re = [
     'src/devices\.rs:.* replace Devices::knows -> bool with false',
     # Runs only when the disk fails after the file was created, which the tests cannot cause.
     'src/session\.rs:.* delete match arm Some\(Err\(error\)\) in Recording<S>::flush',
+    # Same behaviour: the fields that are joined do not share a bit, so `|` and `^` agree.
+    'src/adts\.rs:.* replace \| with \^ in Header::read',
+    'src/fmp4\.rs:.* replace \| with \^ in descriptor',
 ]

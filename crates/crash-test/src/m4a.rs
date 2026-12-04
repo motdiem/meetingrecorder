@@ -178,7 +178,7 @@ fn stsd(aac: &Aac, rate: u32, channels: u16, sizes: &[u32]) -> Vec<u8> {
     let esds = full_box(b"esds", 0, &[&es]);
     // 16.16 fixed point, which cannot hold rates from 65,536. Readers take the rate from the
     // config.
-    let rate_16_16 = if rate < 65_536 { rate << 16 } else { 0 };
+    let rate_16_16 = u32::try_from(u64::from(rate) << 16).unwrap_or(0);
     let mp4a = boxed(
         b"mp4a",
         &[

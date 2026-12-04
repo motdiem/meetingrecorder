@@ -29,7 +29,8 @@ pub fn recover(file: &[u8]) -> Option<Aac> {
 struct Header {
     /// The AudioSpecificConfig of ISO/IEC 14496-3 that the header describes.
     config: [u8; 2],
-    is_mpeg_2: bool,
+    /// 1 for MPEG-2, 0 for MPEG-4.
+    version: u64,
     header_length: usize,
     /// Of the whole frame, header included.
     length: usize,
@@ -57,7 +58,7 @@ impl Header {
         let config = u16::try_from(object_type << 11 | rate_index << 7 | channels << 3).ok()?;
         valid.then(|| Self {
             config: config.to_be_bytes(),
-            is_mpeg_2: field(13, 1) == 1,
+            version: field(13, 1),
             header_length,
             length,
         })
@@ -65,7 +66,7 @@ impl Header {
 
     fn same_stream(&self, other: &Self) -> bool {
         self.config == other.config
-            && self.is_mpeg_2 == other.is_mpeg_2
+            && self.version == other.version
             && self.header_length == other.header_length
     }
 }

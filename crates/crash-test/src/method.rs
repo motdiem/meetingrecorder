@@ -45,7 +45,7 @@ impl Method {
             Self::Adts => adts::recover(file),
             Self::Mp4 => return Ok(file.to_vec()),
         };
-        let aac = aac.ok_or("its start is missing")?;
+        let aac = aac.ok_or("has no whole header at its start")?;
         m4a::write(&aac).map_err(|error| format!("cannot be written as an .m4a: {error}"))
     }
 }

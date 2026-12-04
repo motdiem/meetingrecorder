@@ -28,7 +28,7 @@ fn sample(n: u64) -> i16 {
     // A multiple of 10 Hz fits a whole number of cycles in 100 ms, so each pitch starts where
     // the last ended, at zero.
     let hertz = 200 + 10 * (mix(segment) % 120);
-    let seconds = (n % SEGMENT) as f64 / f64::from(RATE);
+    let seconds = n as f64 / f64::from(RATE);
     let fade = (n as f64 / FADE as f64).min(1.0);
     #[expect(
         clippy::cast_possible_truncation,

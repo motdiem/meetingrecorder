@@ -112,7 +112,9 @@ fn expected_args(command: &Command) -> String {
 }
 
 #[test]
-fn the_methods_have_names() {
+fn the_methods_have_names_and_extensions() {
     let names: Vec<_> = Method::ALL.iter().map(|m| m.name()).collect();
     assert_eq!(names, ["own-frames", "fragmented-mp4", "adts", "mp4"]);
+    let extensions: Vec<_> = Method::ALL.iter().map(|m| m.extension()).collect();
+    assert_eq!(extensions, ["frames", "m4a", "aac", "m4a"]);
 }
