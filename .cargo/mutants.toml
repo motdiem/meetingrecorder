@@ -5,6 +5,11 @@ exclude_globs = [
     # Built only on Windows, where it needs audio devices. The tests simulate both.
     "crates/capture-test/src/pc.rs",
     "crates/capture-test/src/main.rs",
+    # Start, kill and wait for writing copies of the tool, which need Windows to write. CI runs
+    # the tool on Windows instead.
+    "crates/crash-test/src/main.rs",
+    "crates/crash-test/src/trials.rs",
+    "crates/crash-test/src/writer.rs",
 ]
 
 exclude_re = [

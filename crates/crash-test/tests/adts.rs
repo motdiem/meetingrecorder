@@ -42,7 +42,7 @@ const FRAMES: [&[u8]; 3] = [&[1, 2, 3], &[4; 300], &[5]];
 
 #[test]
 fn the_header_is_as_the_standard_lays_it_out() {
-    // A 301-byte frame of AAC-LC at 48 kHz in mono, as FFmpeg 7 writes it.
+    // A 301-byte frame of AAC-LC at 48 kHz in mono, as FFmpeg 8 writes it.
     assert_eq!(
         header(294, false),
         [0xFF, 0xF1, 0x4C, 0x40, 0x25, 0xBF, 0xFC]

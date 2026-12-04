@@ -50,12 +50,14 @@ fn decode(path: &Path) -> Decoded {
     let track = format.default_track(TrackType::Audio).unwrap();
     let track_id = track.id;
     let params = track.codec_params.as_ref().unwrap().audio().unwrap();
-    // The first five bits of the AudioSpecificConfig are the object type; 2 is AAC-LC.
+    // The first five bits of the AudioSpecificConfig are the object type; 2 is AAC-LC. An ADTS
+    // stream has none, but each frame's header has the object type less one, in the two bits
+    // after the first 16.
     let is_aac_lc = params.codec == CODEC_ID_AAC
-        && params
-            .extra_data
-            .as_deref()
-            .is_some_and(|config| config[0] >> 3 == 2);
+        && match params.extra_data.as_deref() {
+            Some(config) => config[0] >> 3 == 2,
+            None => fs::read(path).unwrap()[2] >> 6 == 1,
+        };
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .unwrap();

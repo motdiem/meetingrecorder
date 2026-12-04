@@ -29,18 +29,19 @@ pub struct Comparison {
 
 /// `decoded` is samples between -1 and 1. Its start may be silence the encoder added.
 pub fn compare(decoded: &[f32]) -> Comparison {
-    let error = |delay: usize, start: usize, count: usize| {
-        let wanted = sound::samples(start as u64, count);
-        let sum: f64 = decoded[delay + start..][..count]
+    // The RMS error of the decoded samples from `at` on, against `wanted`.
+    let error = |at: usize, wanted: &[i16]| {
+        let sum: f64 = decoded[at..][..wanted.len()]
             .iter()
             .zip(wanted)
-            .map(|(&got, wanted)| (f64::from(got) - f64::from(wanted) / 32_768.0).powi(2))
+            .map(|(&got, &wanted)| (f64::from(got) - f64::from(wanted) / 32_768.0).powi(2))
             .sum();
-        (sum / count as f64).sqrt()
+        (sum / wanted.len() as f64).sqrt()
     };
+    let probe = sound::samples(PROBE.start as u64, PROBE.len());
     let found = (0..=MOST_DELAY)
         .filter(|delay| delay + PROBE.end <= decoded.len())
-        .map(|delay| (delay, error(delay, PROBE.start, PROBE.len())))
+        .map(|delay| (delay, error(delay + PROBE.start, &probe)))
         .min_by(|a, b| a.1.total_cmp(&b.1));
     let Some((delay, _)) = found else {
         return Comparison {
@@ -50,7 +51,10 @@ pub fn compare(decoded: &[f32]) -> Comparison {
     };
     let blocks = (decoded.len() - delay) / BLOCK;
     let kept = (0..blocks)
-        .take_while(|block| error(delay, block * BLOCK, BLOCK) < LIMIT)
+        .take_while(|block| {
+            let start = block * BLOCK;
+            error(delay + start, &sound::samples(start as u64, BLOCK)) < LIMIT
+        })
         .count()
         * BLOCK;
     Comparison {
