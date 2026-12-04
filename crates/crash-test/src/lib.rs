@@ -1,0 +1,14 @@
+//! Writes a generated recording with each candidate crash-safe method, kills the writer, and
+//! measures what can be recovered. A throwaway tool: what it learns decides how the app writes.
+
+mod aac;
+pub mod adts;
+mod decode;
+pub mod fmp4;
+pub mod framed;
+pub mod m4a;
+pub mod measure;
+pub mod sound;
+
+pub use aac::Aac;
+pub use decode::{Decoded, decode};

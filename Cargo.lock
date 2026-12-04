@@ -28,6 +28,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "crash-test"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "symphonia",
+]
+
+[[package]]
 name = "encode-tone"
 version = "0.1.0"
 dependencies = [
