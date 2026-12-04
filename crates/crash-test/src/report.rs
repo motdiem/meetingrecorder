@@ -54,7 +54,7 @@ pub fn write(settings: &Settings, trials: &[Trial]) -> String {
         seconds(samples_in(settings.flush).into()),
     ));
     line(format_args!(
-        "Lost is what was written but not kept. Then comes what is decoded after what was kept, which\nis not the recording. Windows decodes the file as players do, encoder delay included."
+        "Lost is what was written but not kept. Then comes what is decoded after what was kept, which\nis not the recording. Windows decodes the file as players do."
     ));
     for trial in trials {
         line(format_args!("\n{}\n", trial.method.name()));
@@ -173,7 +173,11 @@ fn seconds(samples: i128) -> String {
 fn number(samples: i128) -> String {
     let rate = i128::from(RATE);
     let millis = (samples.abs() * 1_000 + rate / 2) / rate;
-    let sign = if samples < 0 && millis > 0 { "-" } else { "" };
+    let sign = if samples.is_negative() && millis > 0 {
+        "-"
+    } else {
+        ""
+    };
     format!("{sign}{}.{:03}", millis / 1_000, millis % 1_000)
 }
 

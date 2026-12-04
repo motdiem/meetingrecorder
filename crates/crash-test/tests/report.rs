@@ -103,7 +103,7 @@ Crash test
 
 Each recording is 20.000 s long, and flushed to disk every 1.000 s.
 Lost is what was written but not kept. Then comes what is decoded after what was kept, which
-is not the recording. Windows decodes the file as players do, encoder delay included.
+is not the recording. Windows decodes the file as players do.
 
 own-frames
 

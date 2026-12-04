@@ -16,6 +16,10 @@ exclude_re = [
     # Same behaviour: no interval is exactly at the limit. Its share is `x - 1.0`, a multiple of
     # 2^-53 for any `x` near 1, and `STEADY` is not.
     'src/drift\.rs:.* replace < with <= in Drift::add',
+    # Same behaviour in practice: the error of a block would have to be exactly the limit, and
+    # one f32 step of the decoded samples moves it by billions of f64 steps. The tests check
+    # each side.
+    'src/measure\.rs:.* replace < with <= in compare',
     # Harmless: the devices would be read again needlessly. One that is known is not described
     # again, so at most the report would also list one that Windows has not announced.
     'src/devices\.rs:.* replace Devices::knows -> bool with false',
