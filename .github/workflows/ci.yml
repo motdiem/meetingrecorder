@@ -118,6 +118,7 @@ jobs:
           $report = Get-Content "$out/report.txt"
           "### crash-test, ${{ matrix.arch }}", '', '```', $report, '```' | Add-Content $env:GITHUB_STEP_SUMMARY
           if ($report -notcontains 'The most lost, in seconds') { throw 'The report has no summary' }
+          if ($report -match 'Writing failed|Did not finish') { throw 'A writer failed' }
 
       - name: Check capture-test's options
         # A length that should be refused would otherwise run for hours.

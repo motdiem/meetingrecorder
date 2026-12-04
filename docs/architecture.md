@@ -42,7 +42,7 @@ Everything happens on one thread, so opening a slow device delays reading the ot
 
 ## crash-test
 
-The library holds the logic, which runs on any system: the generated sound, how each method's file is recovered and written as an `.m4a`, how the sound is found in a decoded file, the progress that a writer reports, the command line and the report. The exe adds `trials.rs`, which starts a writing copy of the tool for each method and moment, kills it, and recovers what it left, and `writer.rs`, which writes with the engine on Windows. On Windows, `trials.rs` also has the engine decode each recovered file. A copy reports its progress on its output, one line at a time, so that what it said before it was killed is still there.
+The library holds the logic, which runs on any system: the generated sound, how each method's file is recovered and written as an `.m4a`, what a power cut can leave of a file, how the sound is found in a decoded file, the progress that a writer reports, the command line and the report. The exe adds `trials.rs`, which starts a writing copy of the tool for each method and moment, kills it, and recovers what it left, and `writer.rs`, which writes with the engine on Windows. On Windows, `trials.rs` also has the engine decode each recovered file. A copy reports its progress on its output, one line at a time, so that what it said before it was killed is still there.
 
 ## Tests
 

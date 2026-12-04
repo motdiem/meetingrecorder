@@ -103,3 +103,20 @@ fn an_empty_frame_is_refused() {
     writer.frame(&[7]).unwrap();
     assert_eq!(framed::recover(&file), Some(aac(&[&[7]])));
 }
+
+#[test]
+fn a_config_has_at_most_255_bytes() {
+    let mut file = Vec::new();
+    framed::Writer::new(&mut file, &[0x11; 255]).unwrap();
+    assert_eq!(framed::recover(&file).unwrap().config, vec![0x11; 255]);
+    assert!(framed::Writer::new(Vec::new(), &[0x11; 256]).is_err());
+}
+
+#[test]
+fn a_frame_has_at_most_65_535_bytes() {
+    let mut file = Vec::new();
+    let mut writer = framed::Writer::new(&mut file, &CONFIG).unwrap();
+    assert!(writer.frame(&[7; 65_536]).is_err());
+    writer.frame(&[7; 65_535]).unwrap();
+    assert_eq!(framed::recover(&file), Some(aac(&[&[7; 65_535]])));
+}

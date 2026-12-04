@@ -3,7 +3,8 @@
 use std::{fmt::Write, time::Duration};
 
 use crate::{
-    Method,
+    Method, decode,
+    measure::compare,
     progress::Progress,
     sound::{RATE, samples_in},
 };
@@ -41,6 +42,31 @@ pub struct Outcome {
     pub problem: Option<String>,
     /// The samples that Windows decodes from the file, or why it does not, if it was asked.
     pub windows: Option<Result<u64, String>>,
+}
+
+impl Outcome {
+    /// Decodes a recovered `.m4a` and finds the recording in it, or keeps why there is none.
+    /// Windows is not asked.
+    pub fn of(recovered: Result<Vec<u8>, String>) -> Self {
+        match recovered {
+            Ok(m4a) => {
+                let decoded = decode(m4a);
+                let found = compare(&decoded.samples);
+                Self {
+                    kept: found.kept,
+                    unmatched: found.unmatched,
+                    problem: decoded.problem,
+                    windows: None,
+                }
+            }
+            Err(problem) => Self {
+                kept: 0,
+                unmatched: 0,
+                problem: Some(problem),
+                windows: None,
+            },
+        }
+    }
 }
 
 pub fn write(settings: &Settings, trials: &[Trial]) -> String {
@@ -92,8 +118,14 @@ pub fn write(settings: &Settings, trials: &[Trial]) -> String {
                     }
                 }
                 None => {
+                    // A writer that failed, hung, or died without a word did not finish.
+                    let ended = if run.progress.finished {
+                        "Finished"
+                    } else {
+                        "Did not finish"
+                    };
                     line(format_args!(
-                        "  Finished, with {} written{failure}",
+                        "  {ended}, with {} written{failure}",
                         seconds(written.into())
                     ));
                     let text = outcome(&run.recovered, written);

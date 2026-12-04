@@ -5,7 +5,7 @@
 
 use std::ops::RangeInclusive;
 
-use crash_test::{Method, adts, decode, framed, measure::compare};
+use crash_test::{Method, adts, framed, report::Outcome};
 
 const RECORDING: &[u8] = include_bytes!("data/recording.aac");
 const FRAME: u64 = 1_024;
@@ -19,9 +19,9 @@ fn keeps(frames: u64) -> RangeInclusive<u64> {
 }
 
 fn kept(method: Method, file: &[u8]) -> u64 {
-    let decoded = decode(method.recover(file).unwrap());
-    assert_eq!(decoded.problem, None);
-    let found = compare(&decoded.samples);
+    let found = Outcome::of(method.recover(file));
+    assert_eq!(found.problem, None);
+    assert_eq!(found.windows, None);
     // At most the two frames above, and the padding that the encoder adds at the end.
     assert!(
         found.unmatched <= 3 * FRAME,
@@ -66,4 +66,13 @@ fn own_frames_keep_the_same_sound() {
     let frames = framed::recover(&file[..cut]).unwrap().frames.len() as u64;
     let kept = kept(Method::OwnFrames, &file[..cut]);
     assert!(keeps(frames).contains(&kept), "{frames} frames kept {kept}");
+}
+
+#[test]
+fn a_file_that_cannot_be_recovered_keeps_nothing() {
+    let found = Outcome::of(Method::Adts.recover(&RECORDING[2..]));
+    assert_eq!(
+        (found.kept, found.unmatched, found.problem),
+        (0, 0, Some("has no whole header at its start".into()))
+    );
 }

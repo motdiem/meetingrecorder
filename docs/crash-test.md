@@ -25,7 +25,7 @@ It tries four methods. Each turns the sound into AAC-LC at 96 kbps with the enco
 | `adts` | Media Foundation's ADTS sink, which puts a header before each frame. | The frames with a whole header, put into an `.m4a`. |
 | `mp4` | Media Foundation's MP4 sink, as the engine first used it. | None: the file is taken as it is. This is the method to improve on. |
 
-For each method, the tool starts five copies of itself at once. Each writes the sound as fast as it would be recorded, 10 ms at a time, and flushes its file to disk at each flush interval of sound. Four are killed, as a crash would end them, at one, two, three and four fifths of the length, plus 0.1, 0.35, 0.6 and 0.85 seconds, so that each kill comes at a different point between two flushes. The fifth finishes its file normally.
+For each method, the tool starts five copies of itself at once. Each writes the sound as fast as it would be recorded, 10 ms at a time, and flushes its file to disk at each flush interval of sound. Four are killed, as a crash would end them, at one, two, three and four fifths of the length, plus 0.1, 0.35, 0.6 and 0.85 seconds, so that each kill comes at a different point between two flushes. Each copy keeps its own time from when it started, so these points are not exact: the report shows what each had written and flushed when it was killed. The fifth finishes its file normally.
 
 Each copy says what it has written and flushed, as it goes. After the kills, the tool recovers each file three ways:
 
@@ -33,7 +33,7 @@ Each copy says what it has written and flushed, as it goes. After the kills, the
 - **Power cut, end cut off**: only the part that had been flushed to disk before the last flush, as a power cut can leave it.
 - **Power cut, end zeroed**: the same, with zeros in place of the rest, as Windows can leave a file whose length was saved but not its last data.
 
-It saves each `.m4a` recovered from a killed copy, to listen to, and decodes each with [Symphonia](https://github.com/Symphonia/Symphonia), a decoder unrelated to Windows. It compares the result with the sound, 10 ms at a time, after the delay that the encoder adds at the start. What counts as kept is the sound from the start up to the first 10 ms that does not match. It also has Windows decode each file it saved, and the `mp4` files as they are, the way a Windows player would, to show that they play.
+It saves each `.m4a` recovered from a file as its copy left it, to listen to, and decodes each with [Symphonia](https://github.com/pdeljanov/Symphonia), a decoder unrelated to Windows. It compares the result with the sound, 10 ms at a time, after the delay that the encoder adds at the start. What counts as kept is the sound from the start up to the first 10 ms that does not match. It also has Windows decode each file it saved, and the `mp4` files as they are, the way a Windows player would, to show that they play.
 
 ## The report
 
@@ -43,7 +43,7 @@ For each method and each copy, the report has when the copy was killed, how much
 - `lost`: the seconds that had been written but were not kept.
 - `then`: the seconds decoded after what was kept, which are not the sound. About 20 ms is normal: the last frame decodes properly only with the one after it. More means that the end of the file held something that was not the sound.
 
-If a file could not be recovered or did not decode to its end, the line says why. For a file recovered from a killed copy, it then says how many seconds Windows decodes from it, or why Windows does not decode it. Each method ends with how many bytes a second its finished file takes, and the longest flush.
+If a file could not be recovered or did not decode to its end, the line says why. For a file as its copy left it, it then says how many seconds Windows decodes from it, or why Windows does not decode it. The fifth copy's line says whether it finished: one that failed, or did not end in time, did not. Each method ends with how many bytes a second its finished file takes, and the longest flush.
 
 At the end, a table has the most that each method lost, killed, in a power cut, and when it finished normally.
 
@@ -65,7 +65,7 @@ On 2026-12-04, CI ran it twice on each of GitHub's runners, `windows-2025` (x64)
 - Cutting the end off and zeroing it lost the same, except once with `adts`, on ARM64, where the zeroed file lost 20 ms more: about one frame, filled with zeros that could not be told from sound.
 - No method finished with a loss. A flush took at most 0.4 ms on x64, and up to 32 ms on ARM64.
 
-How often to flush is the trade: in a power cut, the loss is up to the time since the last flush, plus what the encoder holds back. Flushing every second keeps it under a second here, for at most a few flushes' worth of milliseconds a second.
+How often to flush is the trade. In a power cut, the loss is up to the time since the last flush, plus what the encoder holds back, so flushing twice as often should halve it, and cost twice as many flushes. Only flushing every second was measured: it kept the loss under a second, and cost at most 32 ms a second.
 
 ## Recommendation
 

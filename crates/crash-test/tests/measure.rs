@@ -72,7 +72,7 @@ fn a_part_starts_where_it_is_asked_to() {
 
 #[test]
 fn what_is_kept_is_the_sound_found_from_the_start_after_the_encoder_delay() {
-    for delay in [0, 1_024, 2_112, 4_000] {
+    for delay in [0, 1_024, 2_112, 4_096] {
         let mut file = vec![0.0; delay];
         file.extend(decoded(0, 100 * SEGMENT));
         // What a decoder gives after the last whole frame: sound that is not the recording's.
@@ -81,6 +81,14 @@ fn what_is_kept_is_the_sound_found_from_the_start_after_the_encoder_delay() {
         assert_eq!(found.kept, 100 * SEGMENT as u64, "delay {delay}");
         assert_eq!(found.unmatched, 700, "delay {delay}");
     }
+}
+
+#[test]
+fn a_longer_delay_than_any_encoder_adds_is_not_looked_for() {
+    let mut file = vec![0.0; 4_097];
+    file.extend(decoded(0, 100 * SEGMENT));
+    let found = measure::compare(&file);
+    assert!(found.kept < SEGMENT as u64, "kept {}", found.kept);
 }
 
 #[test]

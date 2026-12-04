@@ -121,7 +121,7 @@ mp4
     Killed: kept 0.000 s, lost 8.350 s, then 0.000 s. The file does not open: no format. Windows does not decode it: It is not a file. (0x1)
     Power cut, end cut off: kept 8.350 s, lost 0.000 s, then 0.000 s
     Power cut, end zeroed: kept 8.360 s, lost -0.010 s, then 0.000 s
-  Finished, with 0.010 s written. Writing failed: Windows said no.
+  Did not finish, with 0.010 s written. Writing failed: Windows said no.
     Kept 0.000 s, lost 0.010 s, then 0.000 s
   The finished file has 120,000 bytes a second. It was never flushed.
 

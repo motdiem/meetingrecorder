@@ -11,8 +11,7 @@ use std::{
 };
 
 use crash_test::{
-    Command, Method, decode,
-    measure::compare,
+    Command, Method, power_cut,
     progress::Progress,
     report::{self, Outcome, Run, Settings, Trial},
     stops,
@@ -144,15 +143,7 @@ fn assess(
     let power_cut = stop.map(|_| {
         // Only what was flushed is sure to be on the disk.
         let flushed = progress.flushed.map_or(0, |flushed| flushed.bytes);
-        let flushed = usize::try_from(flushed)
-            .unwrap_or(usize::MAX)
-            .min(bytes.len());
-        let mut zeroed = bytes.clone();
-        zeroed[flushed..].fill(0);
-        [
-            outcome(method.recover(&bytes[..flushed])),
-            outcome(method.recover(&zeroed)),
-        ]
+        power_cut(&bytes, flushed).map(|left| Outcome::of(method.recover(&left)))
     });
     Ok(Run {
         killed_at: stop,
@@ -160,7 +151,7 @@ fn assess(
         file_bytes: bytes.len() as u64,
         recovered: Outcome {
             windows,
-            ..outcome(recovered)
+            ..Outcome::of(recovered)
         },
         power_cut,
     })
@@ -175,25 +166,4 @@ fn windows_decodes(path: &Path) -> Option<Result<u64, String>> {
 #[cfg(not(windows))]
 fn windows_decodes(_: &Path) -> Option<Result<u64, String>> {
     None
-}
-
-fn outcome(recovered: Result<Vec<u8>, String>) -> Outcome {
-    match recovered {
-        Ok(m4a) => {
-            let decoded = decode(m4a);
-            let found = compare(&decoded.samples);
-            Outcome {
-                kept: found.kept,
-                unmatched: found.unmatched,
-                problem: decoded.problem,
-                windows: None,
-            }
-        }
-        Err(problem) => Outcome {
-            kept: 0,
-            unmatched: 0,
-            problem: Some(problem),
-            windows: None,
-        },
-    }
 }
