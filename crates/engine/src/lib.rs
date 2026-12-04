@@ -5,4 +5,4 @@ pub mod capture;
 mod encoder;
 
 #[cfg(windows)]
-pub use encoder::{Encoder, Error, SAMPLE_RATE};
+pub use encoder::{Container, Encoder, Error, FrameEncoder, SAMPLE_RATE};

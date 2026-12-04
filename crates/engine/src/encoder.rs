@@ -1,3 +1,5 @@
+mod frames;
+
 use std::path::Path;
 
 use windows::{
@@ -17,7 +19,20 @@ const UNITS_PER_SECOND: u64 = 10_000_000;
 /// Why a recording could not be encoded.
 pub type Error = windows::core::Error;
 
-/// Writes mono 16-bit 48 kHz PCM to an AAC-LC `.m4a` at 96 kbps.
+pub use frames::FrameEncoder;
+
+/// How an [`Encoder`] stores the AAC frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    /// An `.m4a`, which plays only once it is finished.
+    Mp4,
+    /// An `.m4a` in fragments, from Media Foundation's fragmented MP4 sink.
+    FragmentedMp4,
+    /// An ADTS stream, a header before each frame, from Media Foundation's ADTS sink.
+    Adts,
+}
+
+/// Writes mono 16-bit 48 kHz PCM to AAC-LC at 96 kbps, in an `.m4a` unless asked otherwise.
 ///
 /// Use an encoder only on the thread that created it.
 pub struct Encoder {
@@ -31,12 +46,24 @@ pub struct Encoder {
 impl Encoder {
     /// Creates `path`, replacing any existing file.
     pub fn create(path: &Path) -> Result<Self, Error> {
+        Self::create_as(path, Container::Mp4)
+    }
+
+    /// Creates `path`, replacing any existing file. While it is written, the file can be opened
+    /// for writing elsewhere, for example to flush it to disk.
+    pub fn create_as(path: &Path, container: Container) -> Result<Self, Error> {
         let session = Session::start()?;
+        let path = HSTRING::from(path.as_os_str());
         // SAFETY: COM and Media Foundation are running on this thread, held by `session`, and
         // every argument is a live object or a string that outlives the call.
         unsafe {
-            let writer =
-                MFCreateSinkWriterFromURL(&HSTRING::from(path.as_os_str()), None, &mp4()?)?;
+            let file = MFCreateFile(
+                MF_ACCESSMODE_READWRITE,
+                MF_OPENMODE_DELETE_IF_EXIST,
+                MF_FILEFLAGS_ALLOW_WRITE_SHARING,
+                &path,
+            )?;
+            let writer = MFCreateSinkWriterFromURL(&path, &file, &attributes(container)?)?;
             let stream = writer.AddStream(&aac_type()?)?;
             writer.SetInputMediaType(stream, &pcm_type()?, None)?;
             writer.BeginWriting()?;
@@ -114,14 +141,19 @@ impl Drop for Session {
 }
 
 /// Without this, the file name's extension would choose the container.
-fn mp4() -> Result<IMFAttributes, Error> {
+fn attributes(container: Container) -> Result<IMFAttributes, Error> {
+    let kind = match container {
+        Container::Mp4 => MFTranscodeContainerType_MPEG4,
+        Container::FragmentedMp4 => MFTranscodeContainerType_FMPEG4,
+        Container::Adts => MFTranscodeContainerType_ADTS,
+    };
     // SAFETY: the out pointer is a valid local, read only after the call succeeded, and
     // `SetGUID` copies the constants it is given.
     unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 1)?;
         let attributes = attributes.expect("MFCreateAttributes succeeded");
-        attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &kind)?;
         Ok(attributes)
     }
 }
