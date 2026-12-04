@@ -1,4 +1,5 @@
 //! Writes AAC frames into an `.m4a`, and reads the packets back with Symphonia's MP4 reader.
+#![expect(clippy::cast_possible_truncation, reason = "the test frames are small")]
 
 use std::io::Cursor;
 

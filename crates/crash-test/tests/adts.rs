@@ -6,17 +6,17 @@ use crash_test::{Aac, adts};
 fn header(payload: usize, with_crc: bool) -> Vec<u8> {
     let length = payload + if with_crc { 9 } else { 7 };
     let mut bits: u64 = 0xFFF; // sync
-    bits = bits << 1; // MPEG-4
-    bits = bits << 2; // layer
+    bits <<= 1; // MPEG-4
+    bits <<= 2; // layer
     bits = bits << 1 | u64::from(!with_crc); // protection absent
     bits = bits << 2 | 1; // profile: object type 2, LC
     bits = bits << 4 | 3; // 48 kHz
-    bits = bits << 1;
+    bits <<= 1;
     bits = bits << 3 | 1; // mono
-    bits = bits << 4; // original, home, and the copyright bits
+    bits <<= 4; // original, home, and the copyright bits
     bits = bits << 13 | length as u64;
     bits = bits << 11 | 0x7FF; // variable bit rate
-    bits = bits << 2; // one raw data block
+    bits <<= 2; // one raw data block
     let mut header = bits.to_be_bytes()[1..].to_vec();
     if with_crc {
         header.extend([0x12, 0x34]);

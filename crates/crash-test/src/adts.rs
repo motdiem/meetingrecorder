@@ -54,7 +54,7 @@ impl Header {
             && channels > 0
             && one_block
             && length > header_length;
-        let config = (object_type << 11 | rate_index << 7 | channels << 3) as u16;
+        let config = u16::try_from(object_type << 11 | rate_index << 7 | channels << 3).ok()?;
         valid.then(|| Self {
             config: config.to_be_bytes(),
             is_mpeg_2: field(13, 1) == 1,

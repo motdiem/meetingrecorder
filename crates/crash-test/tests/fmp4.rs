@@ -1,5 +1,9 @@
 //! Recovers the frames of fragmented MP4 files, whole, cut short, and with a damaged end. The
 //! files are built here as ISO/IEC 14496-12 lays them out, in the ways a writer may choose.
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the test files are far smaller than 4 GiB"
+)]
 
 use crash_test::{Aac, fmp4};
 
