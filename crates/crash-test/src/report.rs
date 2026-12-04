@@ -39,6 +39,8 @@ pub struct Outcome {
     pub unmatched: u64,
     /// Why the file did not decode to the end, if it did not.
     pub problem: Option<String>,
+    /// The samples that Windows decodes from the file, or why it does not, if it was asked.
+    pub windows: Option<Result<u64, String>>,
 }
 
 pub fn write(settings: &Settings, trials: &[Trial]) -> String {
@@ -52,7 +54,7 @@ pub fn write(settings: &Settings, trials: &[Trial]) -> String {
         seconds(samples_in(settings.flush).into()),
     ));
     line(format_args!(
-        "Lost is what was written but not kept. Then comes what is decoded after what was kept, which\nis not the recording."
+        "Lost is what was written but not kept. Then comes what is decoded after what was kept, which\nis not the recording. Windows decodes the file as players do, encoder delay included."
     ));
     for trial in trials {
         line(format_args!("\n{}\n", trial.method.name()));
@@ -144,8 +146,13 @@ fn outcome(outcome: &Outcome, written: u64) -> String {
         .as_ref()
         .map(|problem| format!(". The file {problem}"))
         .unwrap_or_default();
+    let windows = match &outcome.windows {
+        Some(Ok(samples)) => format!(". Windows decodes {}.", seconds((*samples).into())),
+        Some(Err(problem)) => format!(". Windows does not decode it: {problem}"),
+        None => String::new(),
+    };
     format!(
-        "kept {}, lost {}, then {}{problem}",
+        "kept {}, lost {}, then {}{problem}{windows}",
         seconds(outcome.kept.into()),
         seconds(lost(outcome, written)),
         seconds(outcome.unmatched.into()),

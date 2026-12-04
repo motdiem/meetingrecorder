@@ -253,3 +253,22 @@ fn frames_with_no_container_hold_the_tone() {
     fs::write(&path, stream).unwrap();
     assert_holds_maybe_declared(&path, &tone, false);
 }
+
+#[test]
+fn windows_decodes_what_was_encoded() {
+    let path = temp_path("decoded.m4a");
+    encode(&path, &mut rising_tone().chunks(48_000));
+    let samples = engine::decoded_samples(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    // The encoder may pad each end a little.
+    assert!((240_000..245_000).contains(&samples), "{samples} samples");
+}
+
+#[test]
+fn windows_does_not_decode_what_is_not_sound() {
+    let path = temp_path("not-sound.m4a");
+    fs::write(&path, b"This is not sound.").unwrap();
+    let decoded = engine::decoded_samples(&path);
+    fs::remove_file(&path).unwrap();
+    assert!(decoded.is_err());
+}

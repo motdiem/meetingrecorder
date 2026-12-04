@@ -16,6 +16,7 @@ fn outcome(kept: u64, unmatched: u64) -> Outcome {
         kept,
         unmatched,
         problem: None,
+        windows: None,
     }
 }
 
@@ -48,7 +49,10 @@ fn the_report_has_each_run_then_the_most_each_method_lost() {
                     killed_at: Some(4_100 * MS),
                     progress: progress(196_320, Some((192_000, 50_011)), 4),
                     file_bytes: 51_000,
-                    recovered: outcome(194_400, 1_200),
+                    recovered: Outcome {
+                        windows: Some(Ok(197_376)),
+                        ..outcome(194_400, 1_200)
+                    },
                     power_cut: Some([outcome(190_080, 1_100), outcome(190_080, 1_100)]),
                 },
                 Run {
@@ -75,6 +79,7 @@ fn the_report_has_each_run_then_the_most_each_method_lost() {
                         kept: 0,
                         unmatched: 0,
                         problem: Some("does not open: no format".into()),
+                        windows: Some(Err("It is not a file. (0x1)".into())),
                     },
                     // More kept than written: the writer was killed between writing and saying
                     // so. Once by less than half a millisecond.
@@ -98,12 +103,12 @@ Crash test
 
 Each recording is 20.000 s long, and flushed to disk every 1.000 s.
 Lost is what was written but not kept. Then comes what is decoded after what was kept, which
-is not the recording.
+is not the recording. Windows decodes the file as players do, encoder delay included.
 
 own-frames
 
   Killed at 0:04.100, with 4.090 s written and 4.000 s flushed
-    Killed: kept 4.050 s, lost 0.040 s, then 0.025 s
+    Killed: kept 4.050 s, lost 0.040 s, then 0.025 s. Windows decodes 4.112 s.
     Power cut, end cut off: kept 3.960 s, lost 0.130 s, then 0.023 s
     Power cut, end zeroed: kept 3.960 s, lost 0.130 s, then 0.023 s
   Finished, with 20.000 s written
@@ -113,7 +118,7 @@ own-frames
 mp4
 
   Killed at 0:08.350, with 8.350 s written and nothing flushed
-    Killed: kept 0.000 s, lost 8.350 s, then 0.000 s. The file does not open: no format
+    Killed: kept 0.000 s, lost 8.350 s, then 0.000 s. The file does not open: no format. Windows does not decode it: It is not a file. (0x1)
     Power cut, end cut off: kept 8.350 s, lost 0.000 s, then 0.000 s
     Power cut, end zeroed: kept 8.360 s, lost -0.010 s, then 0.000 s
   Finished, with 0.010 s written. Writing failed: Windows said no.

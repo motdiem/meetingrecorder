@@ -133,9 +133,14 @@ fn assess(
     let bytes = fs::read(file).unwrap_or_default();
     let recovered = method.recover(&bytes);
     // The MP4 sink's file is taken as it is: a copy would add nothing.
-    if let (Ok(m4a), true) = (&recovered, method != Method::Mp4) {
-        fs::write(recovered_path, m4a)?;
-    }
+    let windows = match (&recovered, method) {
+        (Ok(_), Method::Mp4) => windows_decodes(file),
+        (Ok(m4a), _) => {
+            fs::write(recovered_path, m4a)?;
+            windows_decodes(recovered_path)
+        }
+        (Err(_), _) => None,
+    };
     let power_cut = stop.map(|_| {
         // Only what was flushed is sure to be on the disk.
         let flushed = progress.flushed.map_or(0, |flushed| flushed.bytes);
@@ -153,9 +158,23 @@ fn assess(
         killed_at: stop,
         progress,
         file_bytes: bytes.len() as u64,
-        recovered: outcome(recovered),
+        recovered: Outcome {
+            windows,
+            ..outcome(recovered)
+        },
         power_cut,
     })
+}
+
+/// What Windows decodes from the file, as a player would.
+#[cfg(windows)]
+fn windows_decodes(path: &Path) -> Option<Result<u64, String>> {
+    Some(engine::decoded_samples(path).map_err(|error| error.to_string()))
+}
+
+#[cfg(not(windows))]
+fn windows_decodes(_: &Path) -> Option<Result<u64, String>> {
+    None
 }
 
 fn outcome(recovered: Result<Vec<u8>, String>) -> Outcome {
@@ -167,12 +186,14 @@ fn outcome(recovered: Result<Vec<u8>, String>) -> Outcome {
                 kept: found.kept,
                 unmatched: found.unmatched,
                 problem: decoded.problem,
+                windows: None,
             }
         }
         Err(problem) => Outcome {
             kept: 0,
             unmatched: 0,
             problem: Some(problem),
+            windows: None,
         },
     }
 }

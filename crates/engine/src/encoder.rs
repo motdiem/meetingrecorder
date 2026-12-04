@@ -117,10 +117,10 @@ impl Encoder {
 }
 
 /// Keeps Media Foundation running on this thread.
-struct Session;
+pub(crate) struct Session;
 
 impl Session {
-    fn start() -> Result<Self, Error> {
+    pub(crate) fn start() -> Result<Self, Error> {
         // SAFETY: each call takes plain values. Each successful start is paired with one
         // stop, here or in `Drop`, on this same thread.
         unsafe {
