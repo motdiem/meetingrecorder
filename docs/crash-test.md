@@ -33,7 +33,7 @@ Each copy says what it has written and flushed, as it goes. After the kills, the
 - **Power cut, end cut off**: only the part that had been flushed to disk before the last flush, as a power cut can leave it.
 - **Power cut, end zeroed**: the same, with zeros in place of the rest, as Windows can leave a file whose length was saved but not its last data.
 
-It saves each `.m4a` recovered from a file as its copy left it, to listen to, and decodes each with [Symphonia](https://github.com/pdeljanov/Symphonia), a decoder unrelated to Windows. It compares the result with the sound, 10 ms at a time, after the delay that the encoder adds at the start. What counts as kept is the sound from the start up to the first 10 ms that does not match. It also has Windows decode each file it saved, and the `mp4` files as they are, the way a Windows player would, to show that they play.
+It saves each `.m4a` recovered from a file as its copy left it, to listen to, except with `mp4`, whose file is the `.m4a`, and decodes each with [Symphonia](https://github.com/pdeljanov/Symphonia), a decoder unrelated to Windows. It compares the result with the sound, 10 ms at a time, after the delay that the encoder adds at the start. What counts as kept is the sound from the start up to the first 10 ms that does not match. It also has Windows decode each file it saved, and the `mp4` files as they are, the way a Windows player would, to show that they play.
 
 ## The report
 
@@ -65,7 +65,7 @@ On 2026-12-04, CI ran it twice on each of GitHub's runners, `windows-2025` (x64)
 - Cutting the end off and zeroing it lost the same, except once with `adts`, on ARM64, where the zeroed file lost 20 ms more: about one frame, filled with zeros that could not be told from sound.
 - No method finished with a loss. A flush took at most 0.4 ms on x64, and up to 32 ms on ARM64.
 
-How often to flush is the trade. In a power cut, the loss is up to the time since the last flush, plus what the encoder holds back, so flushing twice as often should halve it, and cost twice as many flushes. Only flushing every second was measured: it kept the loss under a second, and cost at most 32 ms a second.
+How often to flush is the trade. In a power cut, the loss is up to the time since the last flush, plus what the method holds back: the encoder's frames, and with `fragmented-mp4` the fragment it is building. Flushing more often shortens only the first part, and costs more flushes. Only flushing every second was measured: it kept the loss of `own-frames` and `adts` under a second, and cost at most 32 ms a second.
 
 ## Recommendation
 
